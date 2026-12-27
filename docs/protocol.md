@@ -1,6 +1,6 @@
 # How to admit, score and release a request
 
-**Implemented today:** offline request/scorer, metadata inventory, pure deadline/cooling checks and queue termination with mocked execution. **Before live use:** implement and exercise the supervisor described below. A point-in-time preflight can refuse a run. A clean snapshot alone cannot authorize one.
+The first-load CLI enforces fresh admission under both existing client locks, a separate sampler and request process, durable starts and bounded release verification. The offline preview and inventory commands never send chat. Later parts require separate qualification.
 
 ## Admission under a common lock
 
@@ -8,6 +8,24 @@
 2. Hold an exclusive, nonblocking inference lock from admission through final cleanup and optional countdown. On this desktop LocalAIProg and Qwen4 already use the same inode at the Qwen4 checkout’s `.local/smoke/smoke.lock`. Qwen 3.8 uses `/tmp/ollabench-<uid>.lock`. To interoperate on this installation, acquire the active clients’ existing locks in a fixed order without modifying either checkout. An independent installation can configure its participating clients to share a lock. A new private lock alone leaves a race. Check for independent inference processes, established connections, occupied device and resident models under lock and during the test. Avoid stopping or unloading any foreign client.
 3. Review unresolved attempts and boot changes, including previous-boot kernel and service events after a reboot or unexpected stop. Current-boot GPU/display, kernel, OOM or recent service fault requires review. Preserve the fault record, including REG_WAIT. No inherited waiver. Require readable journals, empty /api/ps, idle dedicated GPU, automatic fan/clocks, verified 272 W cap, stable baseline, zero paging activity over the baseline interval (three samples at 1 Hz), ≥512 MiB disk space and all required sensor labels. A runtime-suspended sensor reading is unknown. A strictly read-only verified render-node wake can supply a fresh awake baseline. No fan, cap, clock or service writes.
 4. Save the selected queue, versioned fixture/scorer hashes, effective settings, seed, build fingerprint, baseline, boot correlation and request bound in an owner-only run directory. Fsync a start event and the containing directory **before** sending bytes. A process kill at each boundary must leave an auditable state. One authorized queue, one chat at a time, zero automatic retries. Explicit resume can skip completed parts only after checking predecessor evidence, version and terminal release. Preserve every failed attempt. Uncertain starts or missing terminal records block a new request pending recovery review.
+
+## Reviewing a display startup event
+
+Inspect the current and previous kernel boots using monotonic timestamps. Match the PCI address to the integrated device in the preflight host report and inspect any other fault categories. A recurrence outside initialization, a dedicated GPU event, reset, hang or unexplained display instability needs investigation.
+
+```bash
+journalctl -k -b 0 -o short-monotonic --grep='Initialized amdgpu|REG_WAIT|GPU reset|ring .*timeout|GPU fault'
+journalctl -k -b -1 -o short-monotonic --grep='Initialized amdgpu|REG_WAIT|GPU reset|ring .*timeout|GPU fault'
+```
+
+After reviewing an isolated repeat of the documented startup event, record the review for that boot and verify the resulting snapshot.
+
+```bash
+PYTHONPATH=src python3 -m glimmerbench record-display-review
+PYTHONPATH=src python3 -m glimmerbench preflight --wake-gpu
+```
+
+The receipt lives under ignored `.local/reviews/`. Eligibility requires the pinned kernel, the exact message on the identified iGPU, a single matching driver initialization within the preceding second, the first 10 s of boot, and at least 120 s since the event. The current kernel screen must have exactly one GPU/display match and zero other matches. The receipt binds the event to its exact journal cursor and boot. Later occurrences, other faults and missing visibility still block. Future live monitoring must stop on any new fault. The optional sensor wake uses a verified dedicated render node opened read-only and closes it after sampling.
 
 ## Independent sampling and stopping
 

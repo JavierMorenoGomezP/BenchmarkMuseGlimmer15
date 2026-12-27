@@ -1,8 +1,14 @@
 # Session handoff · 2026-12-27
 
-**Last result:** completed the offline foundation and passive inventory. The final host preflight at 16:16 UTC returned **2 (blocked)**. Ollama was idle, but the dedicated GPU was 60% busy and had only 3.75 GiB free. The current kernel journal contained a GPU/display REG_WAIT timeout. GPU activity was also present four minutes earlier. No Glimmer inference requests have been made by this benchmark. No programming preset has qualified.
+**Last result (GUARD-20261227).** All 29 tests passed, including an integrated synthetic request and release through the queue. A metadata-only host probe independently confirmed contention on both client lock files. Its first admission stopped on changing paging counters. A later check also found that AMD autosuspend can race the initial active-state read. The awake sampler now opens the verified render node if a required reading disappeared during that transition. The final host check passed all three idle samples with both locks held. The owner's 18:24 UTC inventory reported zero blockers. No Glimmer inference or shutdown was performed.
 
-**One next action:** implement and fixture-test `phase00p02_live_guards` against the [admission, cancellation and release contract](protocol.md). This work can proceed offline while the GPU is busy. Before enabling the first live command, independently review the current-boot fault and obtain a fresh idle baseline. The [experiment register](experiments.md) contains the ordered prerequisites and gates.
+**One next action:** preview and explicitly run `phase01p01_first_load` using the [command guide](../README.md#first-live-test). Review the three scores and independent samples before deciding on phase02p01_reuse. No throughput, coding-quality or placement claim is measured yet.
+
+## REV-20261227 · Integrated display startup
+
+On each of four consecutive boots the journal showed one optc31_disable_crtc REG_WAIT timeout on the integrated graphics device, 0.185–0.208 s after its amdgpu initialization. The current instance was at 7.637 s of uptime. The dedicated GPU initialized at a different PCI address. The current-boot fault screen found only that display entry. This identifies the source and timing. The underlying driver timeout remains unexplained. The AMD driver function disables the display timing generator. [Linux driver source](https://sources.debian.org/src/linux/7.0.4-1/drivers/gpu/drm/amd/display/dc/optc/dcn31/dcn31_optc.c)
+
+Recorded a private receipt for this one reviewed journal cursor and boot. The preflight preserves the count and reports the event as an advisory. A passive snapshot while the dedicated GPU was suspended could not read its sensors. A fresh `preflight --wake-gpu` returned 0 with the dedicated GPU 0% busy, edge/junction/memory 35/43/46 °C and power cap 272 W. Ollama had zero resident models or clients. All 20 offline tests passed. Review instructions appear in the [protocol](protocol.md#reviewing-a-display-startup-event).
 
 ## INV-20261227 · Metadata only
 
@@ -21,8 +27,6 @@
 
 The standard-library suite passed 16 tests. It exercises metadata schema/build and device mismatches, occupied service/listener, memory/thermal pressure, stale sampling and timeout/cancel decisions, exact terminal answers and truncation, cooling endpoints, and the common queue's 120-second opt-in power-off. Queue tests mock clocks and shutdown, including success, failure, pause, countdown interruption, multi-part completion, pre-start refusal, absent flag and authorization failure. The request preview has no transport. Only the four metadata routes are available in the preflight client.
 
-The remaining live gate requires real interoperable lock acquisition, durable per-attempt records and interrupted-start review, a separate watchdog with peer/fault and paging checks, a bounded stream worker and verified idle/memory recovery after cancellation or normal expiry. Exercise the integrated path with fake streams, fake host signals and crash injection before exposing a live command. A unit test of a timeout decision alone cannot establish that a blocked socket is cancellable.
-
 ## Reproduce from Ubuntu
 
 ```bash
@@ -36,4 +40,4 @@ python3 -m glimmerbench preflight
 python3 -m json.tool "$(ls -t .local/preflight/*.json | head -1)"
 ```
 
-Local snapshots are ignored by Git. The first proposed chat is capped at one request, low effort, 4,096 context, 512 output, 180 s for the request, 45 s for release, and 300 s for the queue. An eventual live run will store its evidence under `.local/runs/phase01p01_first_load/<unique-run-id>/`. The current CLI supports preview and metadata only. The optional shutdown behavior is described in the preview and tested with mocks.
+Local snapshots are ignored by Git. The first live chat has a 180-second request deadline, 45-second release deadline and 300-second queue budget. A started attempt is recorded under `.local/runs/phase01p01_first_load/<unique-run-id>/`. Run `python3 -m glimmerbench run phase01p01_first_load` after preview. Add `--sleep` to that command only for power-off after cleanup and countdown. A second launch after a durable start requires review and a separate decision.

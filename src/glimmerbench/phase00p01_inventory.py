@@ -7,7 +7,7 @@ import re
 import subprocess
 from uuid import uuid4
 
-from . import desktop, metadata
+from . import desktop, metadata, display_review
 
 ID = "phase00p01_inventory"
 MANIFEST = Path("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/muse-glimmer-1.5/latest")
@@ -33,7 +33,7 @@ def components(manifest):
     return sizes
 
 
-def inventory():
+def inventory(*, wake_gpu=False):
     data = {"id": ID, "observed_utc": datetime.now(timezone.utc).isoformat(), "live_enabled": False}
     issues = []
     service, checks = desktop.service()
@@ -49,7 +49,14 @@ def inventory():
         data["package_bytes"] = components(MANIFEST)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         issues.append("Cannot verify package manifest")
-    data["host"] = desktop.sample()
+    try:
+        data["host"] = desktop.awake_sample() if wake_gpu else desktop.sample()
+    except (OSError, ValueError) as e:
+        if not wake_gpu:
+            raise
+        issues.append("Dedicated telemetry wake failed (" + type(e).__name__ + ")")
+        data["host"] = desktop.sample()
+    data["wake_gpu_requested"] = wake_gpu
     issues.extend(desktop.concerns(data["host"]))
     for section, scope, select in (("current_kernel", [], ["-k", "-b", "0"]),
                                    ("recent_service", ["--since", "2 minutes ago"], ["-u", "ollama", "-b", "0"]),
@@ -59,8 +66,15 @@ def inventory():
         except (OSError, subprocess.TimeoutExpired):
             result = None
         data[section] = result
-        if section != "previous_kernel" and (result is None or any(result.values())):
-            issues.append(section + " fault or journal visibility needs review")
+        if section == "previous_kernel":
+            continue
+        if result is None:
+            issues.append(section + " journal visibility needs review")
+        elif any(result.values()):
+            if section == "current_kernel" and display_review.recorded(display_review.candidate(result)):
+                data["journal_advisory"] = "Reviewed integrated GPU display-init timeout in this boot"
+            else:
+                issues.append(section + " fault needs review")
     data["blockers"] = issues
     return data
 

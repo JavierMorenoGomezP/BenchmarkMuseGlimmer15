@@ -1,7 +1,8 @@
 import argparse
 import json
 
-from . import profile, phase00p01_inventory as preflight
+from . import first_run, phase00p02_live_guards as guards
+from . import display_review, profile, phase00p01_inventory as preflight
 from .phase01p01_first_load import ID, plan
 
 
@@ -9,13 +10,40 @@ def main(args=None):
     cli = argparse.ArgumentParser(description="Muse Glimmer desktop benchmark")
     cmds = cli.add_subparsers(dest="action", required=True)
     cmds.add_parser("profile", help="print the offline model identity and editor candidate")
-    cmds.add_parser("preflight", aliases=[preflight.ID], help="read local metadata and write a private snapshot")
+    inventory = cmds.add_parser("preflight", aliases=[preflight.ID], help="read local metadata and write a private snapshot")
+    inventory.add_argument("--wake-gpu", action="store_true", help="read suspended GPU sensors using its verified render node")
+    cmds.add_parser("record-display-review", help="acknowledge the inspected iGPU startup event for this boot")
+    live = cmds.add_parser("run", help="explicitly start one bounded first-load queue")
+    live.add_argument("part", choices=[ID])
+    live.add_argument("--sleep", action="store_true", help="request power-off after queue cleanup")
     preview = cmds.add_parser("preview", help="print a bounded plan offline")
-    preview.add_argument("part", choices=[ID])
+    preview.add_argument("part", choices=[guards.ID, ID])
     preview.add_argument("--sleep", action="store_true", help="preview the optional queue power-off")
     args = cli.parse_args(args)
+    if args.action == "run":
+        try:
+            return first_run.run(args.sleep)
+        except KeyboardInterrupt:
+            print("Interrupted. Inspect the terminal evidence before another attempt.")
+            return 130
+        except (OSError, RuntimeError, EOFError, ValueError) as exc:
+            print(f"Stopped: {type(exc).__name__}: {exc}")
+            return 2
+    if args.action == "preview" and args.part == guards.ID:
+        print(json.dumps({"id":guards.ID, "mode":"offline fixture qualification", "inference_requests":0,
+                          "shutdown":"Offline fixtures never request power-off.",
+                          "command":"PYTHONPATH=src python3 -m unittest discover -s tests -v"}, indent=2))
+        return 0
+    if args.action == "record-display-review":
+        try:
+            display_review.record()
+        except (ValueError, OSError) as exc:
+            print(exc)
+            return 2
+        print("Recorded the current boot's reviewed integrated-display event.")
+        return 0
     if args.action in ("preflight", preflight.ID):
-        report = preflight.inventory()
+        report = preflight.inventory(wake_gpu=args.wake_gpu)
         print(preflight.save(report))
         print(json.dumps(report, indent=2))
         return 2 if report["blockers"] else 0

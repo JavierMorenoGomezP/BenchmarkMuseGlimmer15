@@ -1,5 +1,8 @@
 """Passive Linux discovery. Unknown or ambiguous readings stay unavailable."""
 import math
+import os
+import stat
+import time
 from pathlib import Path
 import platform
 import re
@@ -55,7 +58,7 @@ def gpu(device):
         return {}
     root, = matches
     hw = [p for p in root.glob("hwmon/hwmon*") if read(p / "name") == "amdgpu"]
-    data = {"device": device, "driver": (root / "driver").resolve().name,
+    data = {"device": device, "pci": root.resolve().name, "driver": (root / "driver").resolve().name,
             "state": read(root / "power/runtime_status"),
             "total": number(root / "mem_info_vram_total"), "used": number(root / "mem_info_vram_used"),
             "busy_pct": number(root / "gpu_busy_percent"),
@@ -90,6 +93,42 @@ def sample():
             "cpu_crit": number(cpu[0].with_name(cpu[0].name[:-6] + "_crit"), 1000)
             if len(cpu) == 1 else None,
             "disk_free_bytes": shutil.disk_usage(".").free}
+
+
+def awake_sample():
+    """Hold only the selected dedicated render node open during the host sample."""
+    p = profile()
+    d = gpu(p["dedicated_device"])
+    if d.get("state") != "suspended":
+        snapshot = sample()
+        measured = snapshot["dedicated"]
+        if measured.get("state") != "suspended" and all(
+                measured.get(k) is not None for k in ("power_w", "edge", "junction", "mem", "busy_pct")):
+            return snapshot
+        # Autosuspend may race the first state read. Take one verified awake
+        # measurement before reporting missing channels to the caller.
+    if d.get("driver") != "amdgpu" or not 23*GIB <= (d.get("total") or 0) <= 25*GIB:
+        raise ValueError("Dedicated device identity unavailable for telemetry wake")
+    root = Path("/sys/bus/pci/devices") / d["pci"]
+    nodes = list((root / "drm").glob("renderD[0-9]*"))
+    if len(nodes) != 1:
+        raise ValueError("Cannot identify a unique dedicated render node")
+    node, = nodes
+    dev = Path("/dev/dri") / node.name
+    expected = read(node / "dev")
+    def matches(info):
+        return (stat.S_ISCHR(info.st_mode)
+                and f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}" == expected)
+    if not matches(dev.lstat()):
+        raise ValueError("Dedicated render node mismatch")
+    fd = os.open(dev, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not matches(os.fstat(fd)):
+            raise ValueError("Opened render node mismatch")
+        time.sleep(1)
+        return sample()
+    finally:
+        os.close(fd)
 
 
 def finite(value):

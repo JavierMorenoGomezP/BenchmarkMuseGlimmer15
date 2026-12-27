@@ -1,12 +1,12 @@
 # Experiment register
 
-**Next work is offline guard integration (order 02).** The only implemented request plan is the preview at order 03. Execution order indicates a dependency, never authorization. Local evidence IDs refer to the dated entries in [state](state.md). Later IDs are proposals to revisit after each preceding decision.
+**Next is order 03, one owner-started cold request.** Read the first-load preview before execution. Execution order indicates a dependency, never authorization. Local evidence IDs refer to the dated entries in [state](state.md). Later IDs are proposals to revisit after each preceding decision.
 
 | Order | Stable ID | Prerequisite | Decision question | Status | Evidence ID | Decision |
 |---:|---|---|---|---|---|---|
-| 01 | phase00p01_inventory | Exact tag installed, metadata access | Can we identify the build and observe the desktop? | completed | INV-20261227, FIX-20261227 | Identity confirmed. Preflight found live blockers. |
-| 02 | phase00p02_live_guards | 01 | Can the runner contain and account for a single request? | proposed | — | Implement and test the protocol's admission, cancellation and release requirements. |
-| 03 | phase01p01_first_load | 02 passed, reviewed journal, fresh clean admission | Can one text request finish correctly and release? | proposed | — | Preview only. |
+| 01 | phase00p01_inventory | Exact tag installed, metadata access | Can we identify the build and observe the desktop? | completed | INV-20261227, FIX-20261227, REV-20261227 | Identity confirmed. Reviewed this boot’s iGPU display entry. Awake inventory passed. |
+| 02 | phase00p02_live_guards | 01 | Can the runner contain and account for a single request? | completed | GUARD-20261227 | Offline guards passed and fresh host admission succeeded under both locks. |
+| 03 | phase01p01_first_load | 02 passed, reviewed journal, fresh clean admission | Can one text request finish correctly and release? | ready | — | One bounded chat with automatic expiry. Require all three scores before considering reuse. |
 | 04 | phase02p01_reuse | 03 passes all three scores | Does a resident model answer repeated and changed inputs correctly? | proposed | — | Measure startup and cache effects. |
 | 05 | phase03p01_allocation | 04 passes | Can the editor's 16K window be allocated with headroom? | proposed | — | Test 8K then 16K conditionally. |
 | 06 | phase03p02_occupancy | 05 passes | At what verified input size should the editor split? | proposed | — | Test actual fill within the accepted window. |

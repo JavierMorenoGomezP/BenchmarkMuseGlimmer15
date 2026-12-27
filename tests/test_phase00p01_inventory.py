@@ -96,3 +96,17 @@ class Desktop(unittest.TestCase):
         self.assertFalse(data["live_enabled"])
         self.assertIn("listener", data["blockers"])
         self.assertNotIn("model", data)
+
+
+class TelemetryWake(unittest.TestCase):
+    def test_active_device_needs_no_wake(self):
+        with patch.object(desktop, "gpu", return_value={"state":"active"}), \
+             patch.object(desktop, "sample", return_value={"dedicated":dict(power_w=10,edge=35,junction=40,mem=40,busy_pct=0)}), \
+             patch.object(desktop.os, "open", side_effect=AssertionError):
+            self.assertEqual(desktop.awake_sample()["dedicated"]["busy_pct"], 0)
+
+    def test_rejects_wrong_suspended_device(self):
+        with patch.object(desktop, "gpu", return_value={"state":"suspended","driver":"other"}), \
+             patch.object(desktop.os, "open", side_effect=AssertionError):
+            with self.assertRaises(ValueError):
+                desktop.awake_sample()

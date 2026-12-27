@@ -31,6 +31,6 @@ class FirstLoad(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["preview", ID, "--sleep"]), 0)
                 self.assertEqual(main(["profile"]), 0)
-                for args in (["--help"], ["preview", "other", "--sleep"], ["run", ID, "--sleep"]):
+                for args in (["--help"], ["preview", "other", "--sleep"], ["run", "other", "--sleep"]):
                     with self.assertRaises(SystemExit):
                         main(args)
