@@ -1,0 +1,24 @@
+{
+  "profile_version": 1,
+  "qualification": "unmeasured",
+  "tag": "muse-glimmer-1.5:latest",
+  "digest": "3f2693b5ab12fd2daa553a1ea6f1866cde3c0e3687283c31a637ffdff82e2edf",
+  "template_sha256": "b507b9c2f6ca642bffcd06665ea7c91f235fd32daeefdf875a0f938db05fb315",
+  "architecture": "muse-glimmer",
+  "weight_format": "gguf",
+  "weight_quantization": "Q4_K_S",
+  "model_context": 1048576,
+  "advertised_efforts": ["low", "medium", "high", "xhigh"],
+  "default_effort": "xhigh",
+  "runtime": "0.40.26",
+  "kernel": "7.0.0-56-generic",
+  "dedicated_gpu": "RX 7900 XTX",
+  "dedicated_device": "0x744c",
+  "integrated_device": "0x164e",
+  "power_cap_w": 272,
+  "configured_kv": "q4_0",
+  "editor_candidate": {
+    "effort": "medium", "context": 16384, "input_cap": 10240, "output": 4096,
+    "placement": "automatic", "temperature": 0, "seed": 7900
+  }
+}

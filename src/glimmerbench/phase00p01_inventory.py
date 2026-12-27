@@ -1,0 +1,75 @@
+"""Point-in-time inventory, never authorizes chat or cleanup."""
+from datetime import datetime, timezone
+import http.client
+import json
+from pathlib import Path
+import re
+import subprocess
+from uuid import uuid4
+
+from . import desktop, metadata
+
+ID = "phase00p01_inventory"
+MANIFEST = Path("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/muse-glimmer-1.5/latest")
+
+
+def components(manifest):
+    layers = json.loads(manifest.read_bytes())["layers"]
+    sizes = {}
+    for layer in layers:
+        kind = layer["mediaType"].removeprefix("application/vnd.ollama.image.")
+        if kind not in ("model", "projector", "draft"):
+            continue
+        digest = layer["digest"]
+        if kind in sizes or not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+            raise ValueError("Unexpected package layer")
+        blob = manifest.parents[4] / "blobs" / digest.replace(":", "-")
+        size = blob.stat().st_size
+        if type(layer["size"]) is not int or not size or layer["size"] != size:
+            raise ValueError("Component size differs from manifest")
+        sizes[kind] = size
+    if set(sizes) != {"model", "projector", "draft"}:
+        raise ValueError("Missing package layer")
+    return sizes
+
+
+def inventory():
+    data = {"id": ID, "observed_utc": datetime.now(timezone.utc).isoformat(), "live_enabled": False}
+    issues = []
+    service, checks = desktop.service()
+    issues.extend(checks)
+    data["service"] = service
+    if service["active"] and service["loopback"]:
+        try:
+            data["model"], checks = metadata.inspect()
+            issues.extend(checks)
+        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError) as e:
+            issues.append("Metadata unavailable or malformed (" + type(e).__name__ + ")")
+    try:
+        data["package_bytes"] = components(MANIFEST)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        issues.append("Cannot verify package manifest")
+    data["host"] = desktop.sample()
+    issues.extend(desktop.concerns(data["host"]))
+    for section, scope, select in (("current_kernel", [], ["-k", "-b", "0"]),
+                                   ("recent_service", ["--since", "2 minutes ago"], ["-u", "ollama", "-b", "0"]),
+                                   ("previous_kernel", [], ["-k", "-b", "-1"])):
+        try:
+            result = desktop.journal(scope, *select)
+        except (OSError, subprocess.TimeoutExpired):
+            result = None
+        data[section] = result
+        if section != "previous_kernel" and (result is None or any(result.values())):
+            issues.append(section + " fault or journal visibility needs review")
+    data["blockers"] = issues
+    return data
+
+
+def save(report):
+    directory = Path(".local/preflight")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    file = directory / (uuid4().hex + ".json")
+    with file.open("x") as f:
+        json.dump(report, f, indent=2, allow_nan=False)
+        f.write("\n")
+    return file
