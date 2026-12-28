@@ -1,8 +1,23 @@
-# Session handoff · 2026-12-27
+# Session handoff · 2026-12-28
 
-**Last result (GUARD-20261227).** All 29 tests passed, including an integrated synthetic request and release through the queue. A metadata-only host probe independently confirmed contention on both client lock files. Its first admission stopped on changing paging counters. A later check also found that AMD autosuspend can race the initial active-state read. The awake sampler now opens the verified render node if a required reading disappeared during that transition. The final host check passed all three idle samples with both locks held. The owner's 18:24 UTC inventory reported zero blockers. No Glimmer inference or shutdown was performed.
+**Latest result:** 03c (36d2d738) dispatched one cold request on the previous boot. At the stop the host recorded +5 swap-in and +5,293 swap-out pages, Ollama recorded +0 and +62 respectively and 32 major faults. No scored answer; release unverified. A later invocation was refused before dispatch because the one-shot run directory already existed. Both the previous kernel and service fault screens were clean on review.
 
-**One next action:** preview and explicitly run `phase01p01_first_load` using the [command guide](../README.md#first-live-test). Review the three scores and independent samples before deciding on phase02p01_reuse. No throughput, coding-quality or placement claim is measured yet.
+**Next action:** repeat the paired control and cold test on the current boot, where DRM reports one enabled HDMI output on the iGPU and none on the RX 7900 XTX. Preflight returned zero blockers after review of the isolated iGPU startup display event. Compare results with 03b/03c; reboot and background workload also changed. The display move alone cannot be identified as the cause. The new IDs preserve all original attempts.
+
+```bash
+PYTHONPATH=src python3 -m glimmerbench run phase01p01d_igpu_idle
+# After a passing idle control, on the same boot:
+PYTHONPATH=src python3 -m glimmerbench run phase01p01e_igpu_load
+```
+
+**Previous cold result:** the controlled post-reboot repeat 2b52d86e completed 31 idle samples spanning 30.007 s with stable paging, then failed during cold load. The table uses monotonic offsets from dispatch and differences from the corresponding run baseline. Pages are 4,096 bytes.
+
+| Attempt | First violating sample | Host swap-in / swap-out | Available RAM at stop | Answer / release |
+|---|---:|---|---:|---|
+| First cold call ce5e5d73 | +0.90 s | +80 / 0 pages | 25.84 GiB | Unscored / unverified |
+| Post-reboot 2b52d86e | +4.91 s | 0 / +284 pages | 27.44 GiB | Unscored / unverified |
+
+During the repeat the journal reported the ROCm backend, an RX 7900 XTX fit estimate of 16,558 MiB and projector sizing. Memory-mapped target tensor loading began at +1.25 s. At +5.14 s Ollama logged cancellation before the server became ready. The fit figures are estimates. No sample observed target residency or a completed answer. At +5.91 s the Ollama worker and peer had disappeared, with swap-out now +286 pages. The existing recovery gate requires unchanged paging counters. No verified release, decode speed, active draft, or coding-quality result follows. The trigger was swap-out on the second attempt; the sampled RAM and VRAM had ample headroom. The existing host-wide counters cannot determine which workload paged.
 
 ## REV-20261227 · Integrated display startup
 
@@ -40,4 +55,4 @@ python3 -m glimmerbench preflight
 python3 -m json.tool "$(ls -t .local/preflight/*.json | head -1)"
 ```
 
-Local snapshots are ignored by Git. The first live chat has a 180-second request deadline, 45-second release deadline and 300-second queue budget. A started attempt is recorded under `.local/runs/phase01p01_first_load/<unique-run-id>/`. Run `python3 -m glimmerbench run phase01p01_first_load` after preview. Add `--sleep` to that command only for power-off after cleanup and countdown. A second launch after a durable start requires review and a separate decision.
+Local snapshots are ignored by Git. Both cold tests use the same 180-second request, 45-second release and 300-second queue budgets. The command at the top is the currently eligible part.

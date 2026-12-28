@@ -12,6 +12,7 @@ import subprocess
 
 from . import profile
 
+GPU_IDLE_ISSUE = "Dedicated GPU idleness unverified"
 GIB = 1024**3
 SETTINGS = ("HOST", "CONTEXT_LENGTH", "KV_CACHE_TYPE", "NO_CLOUD", "NUM_PARALLEL",
             "MAX_LOADED_MODELS", "FLASH_ATTENTION", "LLM_LIBRARY", "VULKAN")
@@ -159,7 +160,7 @@ def concerns(s):
             or d.get("fan_mode") != 2 or not finite(d.get("power_w"))):
         issues.append("Dedicated power or cooling unverified")
     if d.get("busy_pct") != 0:
-        issues.append("Dedicated GPU idleness unverified")
+        issues.append(GPU_IDLE_ISSUE)
     if s["disk_free_bytes"] < 512 * 1024**2:
         issues.append("Less than 512 MiB free disk")
     for label, value, ceiling, hw in (

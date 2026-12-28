@@ -2,8 +2,9 @@ import argparse
 import json
 
 from . import first_run, phase00p02_live_guards as guards
-from . import display_review, profile, phase00p01_inventory as preflight
+from . import phase02p01_reuse as reuse, paging, display_review, profile, phase00p01_inventory as preflight
 from .phase01p01_first_load import ID, plan
+from . import phase01p01a_post_reboot as repeat
 
 
 def main(args=None):
@@ -14,15 +15,15 @@ def main(args=None):
     inventory.add_argument("--wake-gpu", action="store_true", help="read suspended GPU sensors using its verified render node")
     cmds.add_parser("record-display-review", help="acknowledge the inspected iGPU startup event for this boot")
     live = cmds.add_parser("run", help="explicitly start one bounded first-load queue")
-    live.add_argument("part", choices=[ID])
+    live.add_argument("part", choices=[ID, repeat.ID, *paging.IDS, reuse.ID])
     live.add_argument("--sleep", action="store_true", help="request power-off after queue cleanup")
     preview = cmds.add_parser("preview", help="print a bounded plan offline")
-    preview.add_argument("part", choices=[guards.ID, ID])
+    preview.add_argument("part", choices=[guards.ID, ID, repeat.ID, *paging.IDS, reuse.ID])
     preview.add_argument("--sleep", action="store_true", help="preview the optional queue power-off")
     args = cli.parse_args(args)
     if args.action == "run":
         try:
-            return first_run.run(args.sleep)
+            return first_run.run(args.sleep, args.part)
         except KeyboardInterrupt:
             print("Interrupted. Inspect the terminal evidence before another attempt.")
             return 130
@@ -47,7 +48,15 @@ def main(args=None):
         print(preflight.save(report))
         print(json.dumps(report, indent=2))
         return 2 if report["blockers"] else 0
-    print(json.dumps(profile() if args.action == "profile" else plan(args.sleep), indent=2))
+    if args.action == "profile":
+        result = profile()
+    elif args.part == reuse.ID:
+        result = reuse.plan(args.sleep)
+    elif args.part in paging.IDS:
+        result = paging.plan(args.part, args.sleep)
+    else:
+        result = repeat.plan(args.sleep) if args.part == repeat.ID else plan(args.sleep)
+    print(json.dumps(result, indent=2))
     return 0
 
 

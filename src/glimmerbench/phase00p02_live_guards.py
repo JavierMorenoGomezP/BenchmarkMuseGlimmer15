@@ -73,13 +73,17 @@ def child_guard(parent):
 
 
 def ollama_workers():
-    resident_workers = 0
+    resident_workers = []
     for path in Path("/proc").glob("[0-9]*/comm"):
         if desktop.read(path) in ("llama-server", "ollama_llama_ser"):
             groups = desktop.read(path.with_name("cgroup"))
             if not groups or not any(line.endswith("/ollama.service") for line in groups.splitlines()):
                 return resident_workers, True
-            resident_workers += 1
+            stat_line = desktop.read(path.with_name("stat")) or ""
+            fields = stat_line.rpartition(") ")[2].split()
+            # PID plus kernel process start time distinguishes PID reuse.
+            identity = (path.parent.name, fields[19]) if len(fields) > 19 else None
+            resident_workers.append(identity)
     return resident_workers, False
 
 
@@ -92,17 +96,22 @@ def observation():
     if peers is None:
         raise RuntimeError("Cannot verify Ollama connections")
     endpoints = [row.split()[-1] for row in peers.splitlines()]
-    worker_count, foreign = ollama_workers()
-    return dict(host=host, resident=resident, peers=endpoints, independent=foreign, worker_count=worker_count,
+    workers, foreign = ollama_workers()
+    return dict(host=host, resident=resident, peers=endpoints, independent=foreign, worker_count=len(workers),
+                worker_identity=workers[0] if len(workers) == 1 else None,
                 kernel=desktop.journal([], "-k", "-b", "0"),
                 service=desktop.journal(["--since", "2 minutes ago"], "-u", "ollama", "-b", "0"))
 
 
-def monitor(send, parent):
+def monitor(send, parent, collect_paging=False):
     child_guard(parent)
     while True:
         t = time.monotonic()
-        send.send((t, observation()))
+        obs = observation()
+        if collect_paging:
+            from .paging import service_sample
+            obs["ollama_cgroup"] = service_sample()
+        send.send((t, obs))
         time.sleep(max(0, t + 1 - time.monotonic()))
 
 
@@ -147,9 +156,13 @@ def evaluate(obs, baseline, kernel, peer, streaks):
     return issues
 
 
-def recovered(obs, base):
+def recovered(obs, base, *, waiting_for_gpu=False):
     h = obs["host"]
-    return (not obs["resident"] and not obs["worker_count"] and not obs["peers"] and not desktop.concerns(h)
+    issues = desktop.concerns(h)
+    busy = h["dedicated"]["busy_pct"]
+    if waiting_for_gpu and desktop.finite(busy) and 0 < busy <= 100 and issues == [desktop.GPU_IDLE_ISSUE]:
+        issues = []
+    return (not obs["resident"] and not obs["worker_count"] and not obs["peers"] and not issues
             and h["dedicated"]["used"] <= base["dedicated"]["used"] + desktop.GIB//2
             and h["memory_bytes"]["MemAvailable"] >= base["memory_bytes"]["MemAvailable"] - desktop.GIB
             and h["swap_pages"] == base["swap_pages"]

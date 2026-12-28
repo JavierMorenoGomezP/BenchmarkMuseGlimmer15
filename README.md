@@ -1,6 +1,6 @@
 # Muse Glimmer 1.5 on a 24 GB Radeon
 
-This benchmark will determine which programming requests the installed Ollama build can answer correctly, how long they take, and when LocalAIProg should split a task. **No local inference has run.** The current profile pins the build and identifies the existing editor preset as a candidate. The first cold request is ready for an explicit owner run.
+This benchmark will determine which programming requests the installed Ollama build can answer correctly, how long they take, and when LocalAIProg should split a task. **The instrumented cold request stopped on paging before an answer.** The current profile pins the build and identifies the existing editor preset as a candidate. The next parts repeat the idle and cold measurements with the display on integrated graphics.
 
 ## From the repository root
 
@@ -10,8 +10,8 @@ Python 3.11+ on Ubuntu. The CLI and tests use the standard library. Run these co
 export PYTHONPATH="$PWD/src"
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase01p01_first_load
-python3 -m glimmerbench preview phase01p01_first_load --sleep
+python3 -m glimmerbench preview phase01p01d_igpu_idle
+python3 -m glimmerbench preview phase01p01d_igpu_idle --sleep
 python3 -m glimmerbench preflight
 ```
 
@@ -21,17 +21,22 @@ Preflight reads local metadata, resources and journal fault categories. It print
 python3 -m json.tool "$(ls -t .local/preflight/*.json | head -1)"
 ```
 
-## First live test
+## Next live test
 
-From the checkout root, run exactly one of these alternatives. The ordinary command leaves the PC on.
+Run the zero-chat control first. It observes 30 seconds of idle activity after admission and checks recovery.
 
 ```bash
-PYTHONPATH=src python3 -m glimmerbench run phase01p01_first_load
+PYTHONPATH=src python3 -m glimmerbench run phase01p01d_igpu_idle
 ```
 
-Append `--sleep` only if you want normal Ubuntu power-off after the queue ends and its 120-second countdown expires. Ctrl+C during the run pauses the queue and starts cleanup. Ctrl+C during the countdown cancels shutdown. A pre-start refusal never starts a countdown.
+After a passing control on the same boot, run the instrumented cold comparison. It waits up to 120 s for a continuous 30-second idle window before starting the queue. A pre-start refusal preserves the control and sends zero chat requests.
 
-The first cold chat uses low effort, 4,096 context and at most 512 generated tokens. Allow 1–3 minutes, up to 5 minutes for the queue. The runner prints its directory under `.local/runs/phase01p01_first_load/`. Inspect `result.json` for hardware completion, answer and release. A missing result indicates interruption. Keep the directory for review. The one-shot command refuses a second attempt after a durable start. End-of-call journal polling and one-second samples can miss brief peaks, connections and placement changes.
+```bash
+PYTHONPATH=src python3 -m glimmerbench preview phase01p01e_igpu_load
+PYTHONPATH=src python3 -m glimmerbench run phase01p01e_igpu_load
+```
+
+Both commands leave the PC on. Append `--sleep` only for power-off after queue cleanup and one cancellable 120-second countdown. Powering off after the control ends the same-boot comparison. Ctrl+C during execution pauses the queue. Inspect the printed run directory's `result.json` and `samples.jsonl`; a started part cannot be dispatched a second time without review.
 
 ## Continue the benchmark
 

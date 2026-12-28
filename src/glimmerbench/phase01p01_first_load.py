@@ -34,7 +34,7 @@ def plan(sleep=False):
     }
 
 
-def answer_passes(visible, final, *, tool_calls=False):
+def answer_passes(visible, final, *, tool_calls=False, expected="12"):
     """The future stream reader supplies accumulated visible content and the final record."""
     if not isinstance(final, dict):
         return False
@@ -45,4 +45,4 @@ def answer_passes(visible, final, *, tool_calls=False):
             and not final.get("truncated")
             and type(prompt) is int and 0 < prompt <= 512
             and type(count) is int and 0 < count < MAX_OUTPUT
-            and not tool_calls and isinstance(visible, str) and visible.strip() == "12")
+            and not tool_calls and isinstance(visible, str) and visible.strip() == expected)
