@@ -12,17 +12,18 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase03p03_windows
-python3 -m glimmerbench preview phase03p03_windows --sleep
-# Review requires the six local evidence directories.
+python3 -m glimmerbench preview phase03p04_matched_windows
+python3 -m glimmerbench preview phase03p04_matched_windows --sleep
+# Review requires the saved local evidence.
 python3 -m glimmerbench review phase03p02_occupancy
+python3 -m glimmerbench review phase03p03_windows
 ```
 
 ## Latest result
 
 All 36 planned lookup cases passed across six attempts, including three cold repeats. At low effort the model retrieved values at the start, middle and end of 20,482 input tokens in a 32K window. Across 15 matched prompts the 32K window used about 58 MiB more dedicated VRAM than 16K. All four requested efforts answered the matched lookups correctly. Low was fastest in each comparison.
 
-See the [measured results](docs/state.md#06b--occupancy-complete) and [owner commands](docs/state.md#owner-commands). The next [six-call queue](docs/protocol.md#06c--initial-large-windows) tests 64K, 96K and 128K before programming tasks. Each window gets the same 20K middle lookup followed by a half-window lookup at low effort. The runner verifies the actual resident context and stops at the first failed gate.
+The [large-window run](docs/state.md#06c--large-window-results) passed 6/6, including a 65,534-token middle lookup at 128K. For the matched 20,482-token input, 64K through 128K took 26.18–26.27 s. The runtime changed its batch size between the smaller and larger windows. The [next comparison](docs/protocol.md#06d--matched-windows-and-efforts) checks 16K–128K at all four reasoning efforts with the same 10,241-token prompt and verified batch settings. See [owner commands](docs/state.md#owner-commands) for preview, run and review.
 
 LocalAIProg is the separate editor named in the [project brief](docs/first-session.md). Its proposed Glimmer settings are recorded in [the reference index](REFERENCES.md). It shares the GPU with the benchmark. See [sharing client locks](docs/protocol.md#sharing-client-locks) for separate Linux accounts.
 

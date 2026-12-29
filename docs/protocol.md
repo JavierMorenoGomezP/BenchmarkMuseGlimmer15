@@ -165,6 +165,23 @@ Keep the shared locks, independent watchdog, zero paging, configured 272 W cap w
 
 Stop at the first failure. Preserve partial records and report the last context with both calls verified. A later invocation is blocked pending review. Compare latency and headroom across windows only on the fixed prompt. The second calls change both input size and window across pairs. One observation per condition cannot establish full capacity, sustained stability or programming quality. Review before order 07.
 
+## 06d · Matched windows and efforts
+
+`phase03p04_matched_windows` compares prompt and generation rates across allocated windows at the same evaluated input and requested effort. Use `matched-windows-v1` with the exact `lookup-v1` middle prompt from the earlier 10K comparisons. Only `num_ctx` and `think` vary across requests. Keep the current model, runtime, automatic placement, configured Q4_0 KV, one fresh user message, seed 7900, temperature 0, truncation disabled, 2,048 output, 512 reserve, 5 s expiry and explicit `num_batch=512`. No service changes.
+
+| Sweep | Context order | Effort order at each context | Calls |
+|---|---|---|---:|
+| Up | 16,384 → 32,768 → 65,536 → 98,304 → 131,072 | low, medium, high, xhigh | 20 |
+| Down | 131,072 → 98,304 → 65,536 → 32,768 → 16,384 | xhigh, high, medium, low | 20 |
+
+The return sweep reverses the entire first sweep. Each observation starts without a resident model, including the two adjacent 128K xhigh calls. These are scheduled repeats. Failures never trigger a retry. Require the exact 06c evidence digest and all its predecessors. Repeat the 06c service, lock, sensor and idle checks. Keep the same independent monitoring, paging, display, power, thermal, cooling and release rules, including more than 3 GiB minimum sampled free VRAM for each case.
+
+Score with `matched-lookup-v1`. Require the exact integer 524479, normal stop below the output limit, exactly 10,241 prompt tokens, positive runtime counts and durations, verified context, GPU activity and verified release. For each otherwise passing call, read the latest 32 relevant current-boot Ollama journal entries with a timeout of at most 1.5 s. Filter by monotonic dispatch through release. Require one logging process, one successful chat, one matching prompt count and two observations each of context, batch and microbatch (target and drafter). Both contexts must match the request. Both batch and microbatch must be 512. Save normalized counts and optional draft acceptance counts, excluding raw log text. Missing, ambiguous or different settings stop the comparison. Preserve the independent hardware, answer and release outcomes.
+
+Estimate 30–75 minutes. Allow at most 40 calls and 7,200 s including admission and recovery. Each call retains the 180 s limit, 5 s cancellation and 45 s release window. The common opt-in countdown runs once after finalization. On a stop, preserve evidence and review before any further attempt. There is no automatic continuation.
+
+Review both raw observations, then median and range by effort and context. Compare each rate with 16K in the same sweep and effort using percent change. Compare total latency by subtraction in seconds. Exclude incomplete pairs from comparisons and show attempted, passed and verified-pair counts. Inspect generated length and draft acceptance alongside speed. These two observations per condition cannot establish statistical significance, sustained throughput, full-window accuracy or a programming default.
+
 ## Evidence and comparisons
 
 Use ignored `.local/runs/<experiment-id>/<unique-run-id>/` for the immutable start, per-case events, independent samples and terminal status. Put sanitized decisions and evidence IDs in the register/state. Persist elapsed load, first visible answer and total wall time. Report prompt tokens divided by prompt-eval seconds and generated tokens divided by eval seconds separately. If a counter includes cached inputs, subtract only a separately reported cached count for uncached PP. Unknown cache accounting makes this rate unknown. Report cold/warm status, allocated context, evaluated prompt count, generated count, visible count if exposed, budget, stop reason, output correctness and release status. A byte estimate is only an admission estimate. Verify actual prompt counts, including chat template and history. Reserve 512 tokens beyond input and output in sizing studies.

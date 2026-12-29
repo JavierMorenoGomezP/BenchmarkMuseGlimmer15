@@ -3,8 +3,9 @@ import time
 
 from . import desktop, paging, profile, phase03p02_occupancy as occupancy
 from . import phase00p02_live_guards as guard, phase03p03_windows as windows
+from . import phase03p04_matched_windows as matched
 
-LOOKUP_SERIES = (occupancy.ID, windows.ID)
+LOOKUP_SERIES = (occupancy.ID, windows.ID, matched.ID)
 
 
 def check_display(s, label):
@@ -94,6 +95,8 @@ def execute(s):
                           effort=case["effort"], position=case["position"],
                           repeat_of=case.get("repeat_of"), prompt_sha256=case["prompt_sha256"],
                           output_allowance=case["request"]["options"]["num_predict"], input_verified=False)
+            if s.plan["id"] == matched.ID:
+                record.update(sweep=case["sweep"], comparison_verified=False)
             offset = len(s.prior_cases)
             print(f'[{offset + index + 1}/{offset + len(s.plan["cases"])}] {label}', flush=True)
         s.active_case = record
@@ -104,6 +107,8 @@ def execute(s):
             if measured:
                 count = response["metrics"]["prompt_eval_count"]
                 record["input_verified"] = occupancy.input_verified(count, case["target_input"], s.expected_context)
+                if s.plan["id"] == matched.ID:
+                    record["input_verified"] = record["input_verified"] and count == matched.EVALUATED
                 if not record["input_verified"]:
                     raise RuntimeError(f"Unverified prompt size: {label} reported {count}")
             if not record["hardware"]:
@@ -127,12 +132,20 @@ def execute(s):
                 if measured:
                     record["passed"] = bool(record["passed"] and record["input_verified"] and record["headroom"])
                 s.active_case = None
-                s.case_results.append(record)
-                s.store.write(label + "_result", record)
+                try:
+                    if s.plan["id"] == matched.ID and record["passed"]:
+                        matched.qualify(record, s.last_sample, s.deadline)
+                finally:
+                    if s.plan["id"] == matched.ID:
+                        record["passed"] = record["passed"] and record["comparison_verified"]
+                    s.case_results.append(record)
+                    s.store.write(label + "_result", record)
         if s.case_release != "verified":
             if s.release_interrupted:
                 raise KeyboardInterrupt
             raise RuntimeError(f"Unverified release: {label}")
+        if record.get("comparison_error"):
+            raise RuntimeError(f"{label}: {record['comparison_error']}")
         if measured and not record["headroom"]:
             raise RuntimeError(f"Minimum free VRAM did not exceed {threshold / desktop.GIB:g} GiB: {label}")
         if not measured and index == 0 and not record["headroom"]:

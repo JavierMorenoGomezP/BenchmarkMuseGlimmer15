@@ -1,12 +1,46 @@
 # Session handoff · 2026-12-29
 
-**Next action** — After a clean fresh preflight, use the [owner commands](#owner-commands) for one `phase03p03_windows` queue. Review the initial 64K, 96K and 128K results before preparing programming quality, output or multi-turn work. Keep all six completed occupancy directories.
+**Next action** — After a fresh clean preflight, use the [owner commands](#owner-commands) for one `phase03p04_matched_windows` queue. Keep the six occupancy directories and the completed large-window directory. Review before preparing another phase.
+
+## FIX-20261229-06d · Matched windows and efforts
+
+[Order 06d](protocol.md#06d--matched-windows-and-efforts) is ready for an owner run. All 157 offline tests passed, including 15 focused tests. Both preview modes cover 40 cases. The reviewed prerequisites verified locally. Read-only replay of the journal parser recovered the two 512 settings for the large-window cases and 1,024 on earlier 10K controls. Whether this runtime honors the explicit 512 request at every window remains unmeasured. No new chat, service change or shutdown was performed.
+
+The 32K and 64K controls at 20,482 input generated 67 tokens in 0.910 s and 63 tokens in 0.810 s respectively. Draft acceptance was 48/76 versus 45/68. The 64K case generated at a higher rate but took 1.33 s longer overall. A larger allocation alone cannot explain this result. The new comparison fixes the prompt, verifies the batch sizes, measures reported draft acceptance when available and reverses the order of the second sweep.
+
+[Meta's model card](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) describes extended-context training, 32 query heads sharing two KV heads and a repeating pattern of three local layers per global layer. [Meta's context guidance](https://dev.meta.ai/docs/muse-glimmer/settings) explains why only 13 of 52 layers grow their KV cache across the entire window. The local 128K allocation and 65,534-token retrieval are the largest observed so far. The advertised 1,048,576-token limit remains untested here.
+
+## 06c · Large-window results
+
+Owner run `9af59f929086415ca7823486b0da80be` on 29 December 2026 passed all six cold requests. Both offline CLI reviews returned 0. The final directory digest under `phase03p02_occupancy.evidence_digest` is `de72c78ced8bf57b4c02582c4a213db32479e94218bf9af18369d59d74988c75`. All requested contexts were observed. Each lookup returned the exact middle value and passed input, hardware, headroom and release checks.
+
+Each row below is one fresh, low-effort middle lookup with seed 7900, temperature 0, automatic placement and 2,048 output. Rates use Ollama API counts divided by their respective durations. Generated tokens include reasoning. Visible and cached token counts were unavailable. Total seconds include load. Rows with equal evaluated input use the same prompt and answer key.
+
+| Window | Evaluated input | Generated | Prompt tok/s | Generation tok/s | Total s | Min free GiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 16K | 10,241 | 63 | 1,013.0 | 73.6 | 14.26 | 4.683 |
+| 32K | 10,241 | 63 | 1,016.6 | 73.7 | 14.20 | 4.626 |
+| 32K | 20,482 | 67 | 991.3 | 73.6 | 24.87 | 4.626 |
+| 64K | 20,482 | 63 | 938.2 | 77.8 | 26.20 | 5.066 |
+| 96K | 20,482 | 63 | 926.8 | 77.6 | 26.18 | 4.952 |
+| 128K | 20,482 | 63 | 923.6 | 76.9 | 26.27 | 4.837 |
+| 64K | 32,767 | 67 | 903.7 | 74.1 | 40.44 | 5.066 |
+| 96K | 49,154 | 67 | 860.2 | 75.8 | 61.30 | 4.952 |
+| 128K | 65,534 | 411 | 823.5 | 67.4 | 88.99 | 4.836 |
+
+With 20,482 tokens the request bodies matched the earlier 32K control except for context. From 64K to 128K, prompt and generation rates fell 1.55% and 1.07%, with 0.072 s added total time. From 32K to 128K, prompt rate fell 6.82% and generation rate rose 4.56%. The service journal shows a simultaneous change in both batch and microbatch from 1,024 to 512. The 32K versus larger differences in speed and VRAM cannot be assigned solely to context. One sample per condition and short outputs also limit precision.
+
+At a fixed 128K window, going from 20,482 to 65,534 tokens reduced prompt rate 10.85% and generation rate 12.42%. The larger request took 3.27 s loading, 79.58 s evaluating input and 6.10 s generating 411 tokens. The first visible answer arrived at 88.99 s. Draft acceptance was 48.39% versus 66.18% on the smaller input. The prompt, generated length and accepted drafts all changed. Only middle retrieval up to about half of 128K was tested.
+
+Separate Ollama logs for 15:08–15:17 UTC confirm six successful chats without truncation, ROCm, target 53/53 and draft 6/6 layers offloaded, DFlash2 and Q4_0 target K and V. Full-context KV buffers were 234.01, 351.01 and 468.01 MiB at 64K, 96K and 128K. The 32K control at 13:42 UTC used 117.01 MiB. Other buffers also differed. For example, a 905.80 MiB compute allocation in the 32K log was 452.41 MiB in the large runs. Active projector use for text is unknown.
+
+Across 427 samples spanning 426 s, peak junction, edge and GPU memory were 86, 58 and 74 °C. Minimum available RAM was 24.65 GiB. No observed host or service swap-in/out or new monitored journal faults. Two service major faults. The cap read 272 W throughout. There were 114 above-cap readings. The largest reading, 438 W on the 96K long call at 82 °C junction, was between 326 and 247 W samples. Duration and cause remain unknown. Check the power readings again before sustained trials. Dedicated memory use returned to 26.65 MiB.
 
 ## FIX-20261229-06c · Initial large windows
 
-[Order 06c](protocol.md#06c--initial-large-windows) is ready for an owner-run comparison. All 142 offline tests passed, including 15 focused tests for the new phase. Both CLI previews passed. The pinned evidence chain through 36/36 verified locally. Each 20K request matches the saved 32K middle control except for `num_ctx`. That historical request evaluated 20,482 tokens, returned 665033 in 24.866 s and had 4.626 GiB minimum free VRAM. It is a historical comparison only.
+[Order 06c](protocol.md#06c--initial-large-windows) was qualified offline before the owner run. All 142 offline tests passed, including 15 focused tests for the new phase. Both CLI previews passed. The pinned evidence chain through 36/36 verified locally. Each 20K request matches the saved 32K middle control except for `num_ctx`. That historical request evaluated 20,482 tokens, returned 665033 in 24.866 s and had 4.626 GiB minimum free VRAM. It is a historical comparison only.
 
-The second call at each tier targets half the requested window. The runner must see 65,536, 98,304 or 131,072 in residency as appropriate, even though the reviewed service default remains 32,768. Actual allocation, evaluated sizes, latency, memory and retrieval at these windows are unknown until the live run. No inference, shutdown or service changes were performed during preparation.
+The second call at each tier targets half the requested window. The runner must see 65,536, 98,304 or 131,072 in residency as appropriate, even though the reviewed service default remains 32,768. No inference, shutdown or service changes were performed during preparation.
 
 ## 06b · Occupancy complete
 
@@ -177,7 +211,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Review the completed occupancy series and preview the six new calls offline. Neither preview can start inference or power off the PC.
+Review the completed series and preview the 40 new calls offline. Neither preview sends a chat or requests power-off.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -186,8 +220,9 @@ python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
 python3 -m glimmerbench review phase03p02_occupancy
-python3 -m glimmerbench preview phase03p03_windows
-python3 -m glimmerbench preview phase03p03_windows --sleep
+python3 -m glimmerbench review phase03p03_windows
+python3 -m glimmerbench preview phase03p04_matched_windows
+python3 -m glimmerbench preview phase03p04_matched_windows --sleep
 ```
 
 Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
@@ -205,29 +240,29 @@ python3 -m glimmerbench preflight --wake-gpu
 
 ### Run once after a clean preflight
 
-Keep the display active on the iGPU. If it blanks, wake it promptly. Choose one command. The first leaves the PC on.
+Keep the iGPU display awake and other GPU clients idle. Choose one command. The first leaves the PC on.
 
 ```bash
-python3 -m glimmerbench run phase03p03_windows
+python3 -m glimmerbench run phase03p04_matched_windows
 ```
 
-The alternative requests normal power-off after terminal handling and one visible 120-second countdown, including on failure or pause.
+Alternatively, request normal power-off after terminal handling and one visible 120-second countdown. This includes failure or pause after queue start.
 
 ```bash
-python3 -m glimmerbench run phase03p03_windows --sleep
+python3 -m glimmerbench run phase03p04_matched_windows --sleep
 ```
 
-Allow about 6–18 minutes, at most 40 minutes before any countdown. Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels power-off. A pre-start refusal cannot initiate shutdown. The runner allows six cold requests, 180 s each and zero retries. A stopped queue needs review before another attempt.
+Allow 30–75 minutes, up to 120 minutes before the optional countdown. Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels power-off. A stopped queue needs review before another attempt.
 
 ### Review offline
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench review phase03p03_windows
+python3 -m glimmerbench review phase03p04_matched_windows
 ```
 
-Review exits with code 2 for an unsuccessful queue or missing/inconsistent evidence. Check requested and observed context, actual input, latency, minimum free VRAM, answer and release per call. Only a passing pair qualifies a tier. Preserve all evidence under `.local/runs/phase03p03_windows/<run-id>/`. Inspect the last dispatch, response, case and telemetry after interruption. See the [experiment register](experiments.md) for subsequent decisions.
+Check batch and microbatch, input, output counts, rates, minimum free VRAM, answer and release. A full pass has 40 successful calls and 20 verified pairs. Review exits with code 2 on failure or incomplete evidence. Preserve the directory under `.local/runs/phase03p04_matched_windows/<run-id>/` and inspect dispatch, response, case and telemetry after interruption.
 
 ## Earlier cold attempts
 

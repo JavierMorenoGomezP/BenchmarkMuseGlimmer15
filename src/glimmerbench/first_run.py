@@ -15,7 +15,7 @@ from . import phase00p02_live_guards as guard
 from . import phase01p01_first_load as first
 from . import phase01p01a_post_reboot as repeat
 from . import phase03p01_allocation as allocation, phase03p03_windows as windows
-from . import cold_cases, phase03p02_occupancy as occupancy
+from . import cold_cases, phase03p02_occupancy as occupancy, phase03p04_matched_windows as matched
 from .queue import run_queue
 from . import paging, policy, phase02p01_reuse as reuse
 
@@ -202,7 +202,9 @@ class Supervisor:
                                      Path("/proc/sys/kernel/random/boot_id").read_text().strip())
         if self.plan["id"] in (paging.IGPU_IDLE, paging.IGPU_LOAD, reuse.ID, *COLD_SERIES):
             self.plan["enabled_outputs"] = paging.display_outputs()
-        if self.plan["id"] == windows.ID:
+        if self.plan["id"] == matched.ID:
+            self.plan["reviewed_input"] = matched.prerequisite(self.store.root.parent)
+        elif self.plan["id"] == windows.ID:
             self.plan["reviewed_input"] = windows.prerequisite(self.store.root.parent)
         elif self.plan["id"] == occupancy.ID:
             self.plan["reviewed_input"] = occupancy.prerequisite(self.store.root.parent)
@@ -232,7 +234,7 @@ class Supervisor:
             raise RuntimeError(", ".join(self.inventory["blockers"]))
         if self.inventory["previous_kernel"] is None:
             raise RuntimeError("Prior kernel journal unavailable for review")
-        if self.plan["id"] == windows.ID:
+        if self.plan["id"] in (windows.ID, matched.ID):
             windows.check_service(self.inventory)
         self.kernel = self.inventory["current_kernel"]
         self.reader, sender = self.ctx.Pipe(duplex=False)
@@ -305,6 +307,8 @@ class Supervisor:
         if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             prompt_hash = fingerprint(json.dumps(self.plan["cases"], sort_keys=True))
             scorer += inspect.getsource(occupancy.input_verified)
+            if self.plan["id"] == matched.ID:
+                scorer += inspect.getsource(matched.controlled) + inspect.getsource(matched.parse_journal)
         self.store.start(dict(ollama_cgroup=getattr(self,"initial_cgroup",None), plan=self.plan, inventory=self.inventory, baseline=self.base, admission_samples=self.baseline_samples,
                               boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                               prompt_sha256=prompt_hash, scorer_sha256=fingerprint(scorer)))
@@ -415,6 +419,8 @@ class Supervisor:
         if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
                             repeat_of=self.active_case["repeat_of"], requested_context=self.expected_context)
+        if self.plan["id"] == matched.ID:
+            self.active_case["dispatch_monotonic"] = dispatch["monotonic"]
         self.store.write(f"{label}_dispatch" if label else "dispatch", dispatch)
         if time.monotonic() >= end:
             raise TimeoutError("Dispatch deadline")
@@ -530,7 +536,10 @@ class Supervisor:
             hardware = complete and all(c["hardware"] for c in self.case_results)
             answer = complete and all(c["answer"] for c in self.case_results)
             if self.plan["id"] in cold_cases.LOOKUP_SERIES:
-                if self.plan["id"] == windows.ID:
+                if self.plan["id"] == matched.ID:
+                    self.result = matched.summary(self.case_results)
+                    summary["comparison_verified"] = complete and all(c["comparison_verified"] for c in self.case_results)
+                elif self.plan["id"] == windows.ID:
                     self.result = windows.summary(self.case_results)
                 else:
                     combined = self.prior_cases + self.case_results
@@ -565,6 +574,8 @@ class Supervisor:
         self.passed = hardware and answer and release == "verified" and status == "completed"
         if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             self.passed = self.passed and summary["input_verified"] and summary["headroom"]
+        if self.plan["id"] == matched.ID:
+            self.passed = self.passed and summary["comparison_verified"]
         summary.update(hardware=hardware, result=self.result, passed=self.passed)
         if self.plan["id"] in PAGING_MONITORED:
             summary["paging_delta_at_stop"] = getattr(self, "paging_at_stop", None)
@@ -583,8 +594,8 @@ def run(sleep=False, part=first.ID, *, resume=None):
     if part == occupancy.ID:
         s.plan = occupancy.plan(sleep, resume)
         s.store = guard.Evidence(guard.ROOT.parent / part)
-    elif part == windows.ID:
-        s.plan = windows.plan(sleep)
+    elif part in (windows.ID, matched.ID):
+        s.plan = matched.plan(sleep) if part == matched.ID else windows.plan(sleep)
         s.store = guard.Evidence(guard.ROOT.parent / part)
     elif part == allocation.ID:
         s.plan = allocation.plan(sleep)

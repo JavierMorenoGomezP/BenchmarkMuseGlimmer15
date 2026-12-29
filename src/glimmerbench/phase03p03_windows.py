@@ -110,8 +110,12 @@ def verify_pass(path, spec, case):
 
 
 def review(runs):
+    return review_series(runs, plan(), summary)
+
+
+def review_series(runs, current, summarize, verify_extra=None, comparisons=None):
     """Check durable records before crediting a tier. Partial runs remain visible."""
-    root = runs / ID
+    root = runs / current["id"]
     paths = list(root.glob("*"))
     if len(paths) != 1:
         raise ValueError(f"Expected one attempt under {root}")
@@ -121,21 +125,28 @@ def review(runs):
         raise ValueError("No terminal evidence. Inspect dispatch, response and sample files before recovery.")
     start = json.loads((path / "start.json").read_text())
     saved = start["plan"]
-    current = plan()
     for key in ("id", "cases", "model_digest", "configuration", "fixture", "scorer", "predecessor",
                 "predecessor_sha256", "limits", "queue_seconds", "chat_seconds", "release_seconds",
-                "input_tolerance_percent", "reserve_tokens", "max_requests", "retries", "release_policy",
+                "reserve_tokens", "max_requests", "retries", "release_policy",
                 "power_policy", "thermal_policy", "display_policy", "output_tokens", "max_evaluated_input"):
         if saved[key] != current[key]:
+            raise ValueError(f"Unexpected window plan: {key}")
+    for key in ("input_tolerance_percent", "expected_evaluated_input", "required_batch", "required_microbatch"):
+        if saved.get(key) != current.get(key):
             raise ValueError(f"Unexpected window plan: {key}")
     check_service(start["inventory"])
     data = json.loads((path / "result.json").read_text())
     records = data["cases"]
     specs = current["cases"][:len(records)]
     if ([r["label"] for r in records] != [s["label"] for s in specs]
-            or any(not r["passed"] for r in records[:-1]) or data["result"] != summary(records)
+            or any(not r["passed"] for r in records[:-1]) or data["result"] != summarize(records)
             or not (path / "samples.jsonl").stat().st_size):
         raise ValueError("Inconsistent window history or missing telemetry")
+    if verify_extra:
+        verified = len(records) == current["max_requests"] and all(c["comparison_verified"] for c in records)
+        if data["comparison_verified"] is not verified or (data["passed"] and not verified):
+            raise ValueError("Inconsistent comparison status")
+        print("case batch microbatch draft_accepted/generated", end=" ")
     print("requested observed target evaluated generated load_s visible_s total_s prompt_tps gen_tps "
           "min_free_GiB peak_W hardware input answer release passed")
     for spec, case in zip(specs, records):
@@ -147,17 +158,25 @@ def review(runs):
         free = case.get("min_free_vram_bytes")
         if case["passed"]:
             verify_pass(path, spec, case)
+            if verify_extra:
+                verify_extra(path, spec, case)
+        if verify_extra:
+            info = case.get("runtime_settings", {})
+            print(label, info.get("n_batch"), info.get("n_ubatch"),
+                  f"{info.get('draft_accepted')}/{info.get('draft_generated')}", end=" ")
         values = [case["requested_context"], case["observed_context"], case["target_input"], count,
                   metrics.get("eval_count"), case.get("load_seconds"), case.get("first_visible_seconds"),
                   case.get("request_seconds"), metrics.get("prompt_reported_tps"), metrics.get("generation_reported_tps"),
                   free / desktop.GIB if free is not None else None, case.get("peak_power_w"),
                   case["hardware"], case["input_verified"], case["answer"], case["release"], case["passed"]]
         print(*(round(v, 3) if isinstance(v, float) else v for v in values))
-    print(json.dumps({k: v for k, v in data.items() if k != "cases"}, indent=2))
     if data["passed"] and (data["status"] != "completed" or data["release"] != "verified"
                            or data["error"] or data["cleanup_error"]
                            or not all(data[k] is True for k in ("hardware", "answer", "input_verified", "headroom"))
                            or {p.name for p in path.glob("*_dispatch.json")} != {s["label"] + "_dispatch.json" for s in specs}
-                           or data["result"]["verified_contexts"] != list(CONTEXTS)):
+                           or len(records) != current["max_requests"] or not all(c["passed"] for c in records)):
         raise ValueError("Incomplete window completion")
+    print(json.dumps({k: v for k, v in data.items() if k != "cases"}, indent=2))
+    if comparisons:
+        comparisons(records)
     return 0 if data["passed"] else 2
