@@ -2,6 +2,52 @@
 import time
 
 from . import desktop, paging, profile, phase03p02_occupancy as occupancy
+from . import phase00p02_live_guards as guard, phase03p03_windows as windows
+
+LOOKUP_SERIES = (occupancy.ID, windows.ID)
+
+
+def check_display(s, label):
+    """Wait only between released lookup calls, never with a model loaded."""
+    try:
+        outputs = paging.display_outputs()
+    except paging.InactiveDisplay as exc:
+        if s.plan["id"] not in LOOKUP_SERIES:
+            raise
+        seconds = s.plan["display_wait_seconds"]
+        started = time.monotonic()
+        reserve = s.plan["chat_seconds"] + s.plan["release_seconds"] + 5
+        end = min(started + seconds, s.deadline - reserve)
+        if end <= started:
+            raise TimeoutError("Insufficient queue budget to wait for display") from exc
+        s.store.write(label + "_display_wait", dict(monotonic=started, deadline=end, reason=str(exc)))
+        print(f"{exc} Waiting up to {end - started:.0f}s before {label}.", flush=True)
+        while True:
+            s.case_release = "unverified"
+            try:
+                obs = s.snapshot(end)
+            except TimeoutError:
+                if time.monotonic() >= end and time.monotonic() - s.last_sample < 4:
+                    s.case_release = "verified"
+                    raise TimeoutError(f"Display wake deadline before {label}: {exc}") from None
+                raise
+            if s.evaluate(obs) or not guard.recovered(obs, s.base):
+                raise RuntimeError("Idle recovery lost while waiting for display")
+            s.case_release = "verified"
+            try:
+                outputs = paging.display_outputs()
+                break
+            except paging.InactiveDisplay:
+                continue
+        if outputs != s.plan["enabled_outputs"]:
+            raise RuntimeError(f"Display routing changed after wake: {outputs}")
+        s.store.write(label + "_display_wake", dict(monotonic=time.monotonic(), enabled_outputs=outputs))
+        s.case_release = "unverified"
+        s.cool_between_cases(resident=False)
+        s.case_release = "verified"
+        outputs = paging.display_outputs()
+    if outputs != s.plan["enabled_outputs"]:
+        raise RuntimeError(f"Display routing changed: {outputs}")
 
 
 def observe(record, obs):
@@ -22,18 +68,17 @@ def observe(record, obs):
 
 def execute(s):
     """Keep the original baseline and paging counters across all cold requests."""
-    measured = s.plan["id"] == occupancy.ID
+    measured = s.plan["id"] in LOOKUP_SERIES
     threshold = s.plan["limits"]["step_minimum_free_vram_bytes_exclusive"]
     for index, case in enumerate(s.plan["cases"]):
-        if measured:
+        if s.plan["id"] == occupancy.ID:
             case = occupancy.resolve(case, s.plan["cases"], s.case_results)
         if index:
             # A monitoring gap or reoccupation during cooling invalidates continued idleness.
             s.case_release = "unverified"
             s.cool_between_cases(resident=False)
             s.case_release = "verified"
-            if paging.display_outputs() != s.plan["enabled_outputs"]:
-                raise RuntimeError("Display routing changed")
+            check_display(s, case["label"])
         if s.deadline - time.monotonic() < s.plan["chat_seconds"] + s.plan["release_seconds"] + 5:
             raise TimeoutError("Insufficient queue budget for another cold call and release")
         s.loaded = s.gpu_activity = s.expired = False
@@ -49,7 +94,8 @@ def execute(s):
                           effort=case["effort"], position=case["position"],
                           repeat_of=case.get("repeat_of"), prompt_sha256=case["prompt_sha256"],
                           output_allowance=case["request"]["options"]["num_predict"], input_verified=False)
-            print(f'[{index + 1}/{len(s.plan["cases"])}] {label}', flush=True)
+            offset = len(s.prior_cases)
+            print(f'[{offset + index + 1}/{offset + len(s.plan["cases"])}] {label}', flush=True)
         s.active_case = record
         try:
             response = s.chat(case["request"], label=label, expected=case["expected_visible"])

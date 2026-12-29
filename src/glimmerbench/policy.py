@@ -2,6 +2,8 @@
 from math import isfinite
 
 COOLING_CHECKS = (10, 30, 50, 70, 90, 110, 120)
+JUNCTION_WARNING_C = 95
+JUNCTION_STOP_C = 100
 
 
 def stop_reason(now, deadline, last_sample, *, monitor_alive, cancelled):

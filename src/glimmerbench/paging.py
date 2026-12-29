@@ -68,16 +68,35 @@ def plan(part, sleep=False):
     return data
 
 
+class InactiveDisplay(RuntimeError):
+    """A monitor is still connected to the iGPU, but neither GPU has active outputs."""
+
+
 def display_outputs(drm=Path("/sys/class/drm")):
     outputs = {}
+    integrated = []
     for card in drm.glob("card*"):
         if not card.name[4:].isdigit():
             continue
         device = (card/"device/device").read_text().strip()
-        outputs[device] = sum((c/"enabled").read_text().strip() == "enabled"
-                              for c in drm.glob(card.name + "-*") if (c/"enabled").exists())
-    if outputs.get("0x744c") != 0 or outputs.get("0x164e", 0) < 1:
-        raise RuntimeError("Display comparison requires enabled iGPU output and no enabled XTX output")
+        connectors = list(drm.glob(card.name + "-*"))
+        if not connectors and device in ("0x164e", "0x744c"):
+            raise RuntimeError(f"No display connectors found for {device}")
+        states = [(c/"enabled").read_text().strip() for c in connectors]
+        if any(state not in ("enabled", "disabled") for state in states):
+            raise RuntimeError(f"Unknown display enablement on {card.name}: {states}")
+        outputs[device] = outputs.get(device, 0) + states.count("enabled")
+        if device == "0x164e":
+            integrated.extend(connectors)
+    igpu, xtx = outputs.get("0x164e"), outputs.get("0x744c")
+    if xtx != 0 or not igpu:
+        detail = f"Enabled outputs iGPU={igpu}, XTX={xtx}"
+        if igpu == xtx == 0:
+            connected = [c.name for c in integrated if (c/"status").read_text().strip() == "connected"]
+            if connected:
+                raise InactiveDisplay(f"{detail}. Connected iGPU ports: {connected}. Wake the display.")
+            detail += ". No connected iGPU display detected"
+        raise RuntimeError(f"{detail}. Require an active iGPU display and no enabled XTX output")
     return outputs
 
 

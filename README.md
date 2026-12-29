@@ -12,13 +12,17 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase03p02_occupancy
-python3 -m glimmerbench preview phase03p02_occupancy --sleep
+python3 -m glimmerbench preview phase03p03_windows
+python3 -m glimmerbench preview phase03p03_windows --sleep
+# Review requires the six local evidence directories.
+python3 -m glimmerbench review phase03p02_occupancy
 ```
 
 ## Latest result
 
-Both 8K and 16K allocation cases passed with verified release. Minimum free VRAM was 4.77 and 4.74 GiB respectively, using only 185 prompt tokens each. The next queue tests actual inputs in 16K and 32K windows, with low, medium, high and xhigh on matched prompts. It requires more than 3 GiB of sampled free VRAM for each case. See the [owner commands](docs/state.md#owner-commands) and [experiment register](docs/experiments.md) for the limits and later work.
+All 36 planned lookup cases passed across six attempts, including three cold repeats. At low effort the model retrieved values at the start, middle and end of 20,482 input tokens in a 32K window. Across 15 matched prompts the 32K window used about 58 MiB more dedicated VRAM than 16K. All four requested efforts answered the matched lookups correctly. Low was fastest in each comparison.
+
+See the [measured results](docs/state.md#06b--occupancy-complete) and [owner commands](docs/state.md#owner-commands). The next [six-call queue](docs/protocol.md#06c--initial-large-windows) tests 64K, 96K and 128K before programming tasks. Each window gets the same 20K middle lookup followed by a half-window lookup at low effort. The runner verifies the actual resident context and stops at the first failed gate.
 
 LocalAIProg is the separate editor named in the [project brief](docs/first-session.md). Its proposed Glimmer settings are recorded in [the reference index](REFERENCES.md). It shares the GPU with the benchmark. See [sharing client locks](docs/protocol.md#sharing-client-locks) for separate Linux accounts.
 

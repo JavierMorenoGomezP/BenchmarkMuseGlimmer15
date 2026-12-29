@@ -14,12 +14,12 @@ from . import phase00p01_inventory as inventory
 from . import phase00p02_live_guards as guard
 from . import phase01p01_first_load as first
 from . import phase01p01a_post_reboot as repeat
-from . import phase03p01_allocation as allocation
+from . import phase03p01_allocation as allocation, phase03p03_windows as windows
 from . import cold_cases, phase03p02_occupancy as occupancy
 from .queue import run_queue
 from . import paging, policy, phase02p01_reuse as reuse
 
-COLD_SERIES = (allocation.ID, occupancy.ID)
+COLD_SERIES = (allocation.ID, *cold_cases.LOOKUP_SERIES)
 PAGING_MONITORED = (*paging.IDS, reuse.ID, *COLD_SERIES)
 
 
@@ -117,6 +117,7 @@ class Supervisor:
         self.resident_worker = None
         self.expired = False
         self.case_results = []
+        self.prior_cases = []
         self.long_expiry = False
         self.channel = None
         self.expected_context = 4096
@@ -172,8 +173,10 @@ class Supervisor:
     def evaluate(self, obs, peer=None):
         if self.active_case is not None:
             cold_cases.observe(self.active_case, obs)
+        # The allocation protocol alone counts measured overages as warnings.
+        # desktop.concerns still enforces the configured cap and telemetry for every phase.
         return guard.evaluate(obs, self.base, self.kernel, peer, self.streaks,
-                              context=self.expected_context, monitor_power=self.plan["id"] in COLD_SERIES)
+                              context=self.expected_context, monitor_power=self.plan["id"] == allocation.ID)
 
     @contextmanager
     def locked(self):
@@ -190,13 +193,18 @@ class Supervisor:
         self.deadline = time.monotonic() + self.plan["queue_seconds"]
         if Path.cwd() != Path(__file__).resolve().parents[2]:
             raise RuntimeError("Run from the Glimmer benchmark checkout root")
-        self.store.admit()
+        if self.plan.get("resume_from"):
+            self.prior_cases = occupancy.resume_prefix(self.store.root)
+        else:
+            self.store.admit()
         if self.plan["id"] == repeat.ID:
             repeat.check_predecessor(self.store.root.parent / first.ID,
                                      Path("/proc/sys/kernel/random/boot_id").read_text().strip())
         if self.plan["id"] in (paging.IGPU_IDLE, paging.IGPU_LOAD, reuse.ID, *COLD_SERIES):
             self.plan["enabled_outputs"] = paging.display_outputs()
-        if self.plan["id"] == occupancy.ID:
+        if self.plan["id"] == windows.ID:
+            self.plan["reviewed_input"] = windows.prerequisite(self.store.root.parent)
+        elif self.plan["id"] == occupancy.ID:
             self.plan["reviewed_input"] = occupancy.prerequisite(self.store.root.parent)
         elif self.plan["id"] == allocation.ID:
             self.plan["reviewed_input"] = allocation.prerequisite(self.store.root.parent)
@@ -224,6 +232,8 @@ class Supervisor:
             raise RuntimeError(", ".join(self.inventory["blockers"]))
         if self.inventory["previous_kernel"] is None:
             raise RuntimeError("Prior kernel journal unavailable for review")
+        if self.plan["id"] == windows.ID:
+            windows.check_service(self.inventory)
         self.kernel = self.inventory["current_kernel"]
         self.reader, sender = self.ctx.Pipe(duplex=False)
         args = (sender, os.getpid())
@@ -283,13 +293,16 @@ class Supervisor:
             if cooling_at is None and len(self.baseline_samples) >= 3 and quiet_seconds >= baseline_seconds:
                 break
 
+        if self.plan["id"] in cold_cases.LOOKUP_SERIES and paging.display_outputs() != self.plan["enabled_outputs"]:
+            raise RuntimeError("Display routing changed during idle admission")
+
     def start(self, parts):
         import inspect
         def fingerprint(s):
             return hashlib.sha256(s.encode()).hexdigest()
         prompt_hash = fingerprint(first.PROMPT)
         scorer = inspect.getsource(first.answer_passes)
-        if self.plan["id"] == occupancy.ID:
+        if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             prompt_hash = fingerprint(json.dumps(self.plan["cases"], sort_keys=True))
             scorer += inspect.getsource(occupancy.input_verified)
         self.store.start(dict(ollama_cgroup=getattr(self,"initial_cgroup",None), plan=self.plan, inventory=self.inventory, baseline=self.base, admission_samples=self.baseline_samples,
@@ -381,7 +394,7 @@ class Supervisor:
         worker_args = (child, os.getpid(), body)
         if label:
             worker_args += (expected,)
-        if self.plan["id"] == occupancy.ID:
+        if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             worker_args += (self.plan["max_evaluated_input"],)
         self.worker = self.ctx.Process(target=request, args=worker_args)
         self.worker.start()
@@ -399,7 +412,7 @@ class Supervisor:
         if issues or (not warm and not guard.recovered(obs, self.base)):
             raise RuntimeError("Idle baseline changed before dispatch")
         dispatch = {"max_requests": 1, "monotonic": time.monotonic()}
-        if self.plan["id"] == occupancy.ID:
+        if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
                             repeat_of=self.active_case["repeat_of"], requested_context=self.expected_context)
         self.store.write(f"{label}_dispatch" if label else "dispatch", dispatch)
@@ -475,9 +488,25 @@ class Supervisor:
         window = self.plan["long_release_seconds" if self.long_expiry else "release_seconds"]
         end = min(self.deadline, time.monotonic() + window)
         empty_since = None
+        pending_exit = False
         while time.monotonic() < end:
             obs = self.snapshot(end)
             issues = self.evaluate(obs)
+            if pending_exit and not obs["resident"] and obs["worker_count"]:
+                raise RuntimeError("New worker persisted or returned during release")
+            # Host memory, /api/ps and process identity are sampled sequentially.
+            # Check resource limits above, but only require baseline recovery
+            # when actually counting worker-free time below.
+            if (self.plan["id"] in cold_cases.LOOKUP_SERIES and self.active_case
+                    and self.active_case.get("normal_stop") and self.resident_worker
+                    and not self.expired and not obs["resident"] and obs["worker_count"] == 1
+                    and obs.get("worker_identity") and obs["worker_identity"] != self.resident_worker
+                    and not obs["peers"] and not issues):
+                self.expired = pending_exit = True
+                self.active_case["release_worker_transition"] = self.last_sample
+                self.active_case["transition_busy_pct"] = obs["host"]["dedicated"]["busy_pct"]
+                self.active_case["transition_vram_used_bytes"] = obs["host"]["dedicated"]["used"]
+                continue
             if self.plan["id"] in (reuse.ID, *COLD_SERIES):
                 self.track_resident(obs, releasing=True)
             else:
@@ -500,9 +529,17 @@ class Supervisor:
             complete = len(self.case_results) == len(self.plan["cases"])
             hardware = complete and all(c["hardware"] for c in self.case_results)
             answer = complete and all(c["answer"] for c in self.case_results)
-            if self.plan["id"] == occupancy.ID:
-                self.result = occupancy.summary(self.case_results, self.plan["max_requests"])
-                summary["matched_efforts"] = occupancy.comparisons(self.case_results)
+            if self.plan["id"] in cold_cases.LOOKUP_SERIES:
+                if self.plan["id"] == windows.ID:
+                    self.result = windows.summary(self.case_results)
+                else:
+                    combined = self.prior_cases + self.case_results
+                    self.result = occupancy.summary(combined, len(self.prior_cases) + self.plan["max_requests"])
+                    summary["matched_efforts"] = occupancy.comparisons(combined)
+                if self.prior_cases:
+                    summary.update(resume_from=self.plan["resume_from"], carried_cases=len(self.prior_cases),
+                                   attempted_this_run=len(self.case_results),
+                                   resumed_at_case=self.plan["cases"][0]["label"])
                 summary.update(input_verified=complete and all(c["input_verified"] for c in self.case_results),
                                headroom=complete and all(c["headroom"] for c in self.case_results))
             else:
@@ -526,7 +563,7 @@ class Supervisor:
             hardware = bool(self.result.get("normal_stop") and self.loaded and self.gpu_activity and not self.error)
             answer = self.result.get("answer", False)
         self.passed = hardware and answer and release == "verified" and status == "completed"
-        if self.plan["id"] == occupancy.ID:
+        if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             self.passed = self.passed and summary["input_verified"] and summary["headroom"]
         summary.update(hardware=hardware, result=self.result, passed=self.passed)
         if self.plan["id"] in PAGING_MONITORED:
@@ -534,15 +571,20 @@ class Supervisor:
             summary["paging_delta_at_last_sample"] = getattr(self, "paging_delta", None)
         self.store.write("result", summary)
         terminal = summary
-        if self.plan["id"] == occupancy.ID:
+        if self.plan["id"] in cold_cases.LOOKUP_SERIES:
             terminal = {k: v for k, v in summary.items() if k not in ("cases", "matched_efforts")}
         print(json.dumps(terminal), flush=True)
 
 
-def run(sleep=False, part=first.ID):
+def run(sleep=False, part=first.ID, *, resume=None):
+    if resume is not None and part != occupancy.ID:
+        raise ValueError("Only occupancy supports resume")
     s = Supervisor()
     if part == occupancy.ID:
-        s.plan = occupancy.plan(sleep)
+        s.plan = occupancy.plan(sleep, resume)
+        s.store = guard.Evidence(guard.ROOT.parent / part)
+    elif part == windows.ID:
+        s.plan = windows.plan(sleep)
         s.store = guard.Evidence(guard.ROOT.parent / part)
     elif part == allocation.ID:
         s.plan = allocation.plan(sleep)

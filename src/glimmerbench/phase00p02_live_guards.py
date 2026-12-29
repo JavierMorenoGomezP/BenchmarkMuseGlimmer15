@@ -11,7 +11,7 @@ import stat
 import time
 from uuid import uuid4
 
-from . import desktop, metadata, profile
+from . import desktop, metadata, policy, profile
 from . import phase01p01_first_load as first
 
 ID = "phase00p02_live_guards"
@@ -201,7 +201,8 @@ def evaluate(obs, baseline, kernel, peer, streaks, *, context=4096, monitor_powe
     if (free <= 2*desktop.GIB or h["memory_bytes"]["MemAvailable"] <= 4*desktop.GIB
             or h["psi_full_avg10"] >= 20):
         raise RuntimeError("Critical memory limit")
-    for group, sensor, default in ((d,"edge",90),(d,"junction",105),(d,"mem",100),(h["integrated"],"edge",95)):
+    for group, sensor, default in ((d, "edge", 90), (d, "junction", policy.JUNCTION_STOP_C),
+                                   (d, "mem", 100), (h["integrated"], "edge", 95)):
         v = group.get(sensor)
         if not desktop.finite(v) or v <= 0 or v >= min(default, group.get(sensor+"_crit") or default):
             raise RuntimeError("Critical or missing thermal reading")
@@ -224,14 +225,18 @@ def evaluate(obs, baseline, kernel, peer, streaks, *, context=4096, monitor_powe
     return issues
 
 
-def recovered(obs, base, *, waiting_for_gpu=False):
-    h = obs["host"]
+def idle_resources(h, base, *, waiting_for_gpu=False):
     issues = desktop.concerns(h)
     busy = h["dedicated"]["busy_pct"]
     if waiting_for_gpu and desktop.finite(busy) and 0 < busy <= 100 and issues == [desktop.GPU_IDLE_ISSUE]:
         issues = []
-    return (not obs["resident"] and not obs["worker_count"] and not obs["peers"] and not issues
+    return (not issues
             and h["dedicated"]["used"] <= base["dedicated"]["used"] + desktop.GIB//2
             and h["memory_bytes"]["MemAvailable"] >= base["memory_bytes"]["MemAvailable"] - desktop.GIB
             and h["swap_pages"] == base["swap_pages"]
             and h["memory_bytes"]["SwapFree"] >= base["memory_bytes"]["SwapFree"])
+
+
+def recovered(obs, base, *, waiting_for_gpu=False):
+    return (not obs["resident"] and not obs["worker_count"] and not obs["peers"]
+            and idle_resources(obs["host"], base, waiting_for_gpu=waiting_for_gpu))

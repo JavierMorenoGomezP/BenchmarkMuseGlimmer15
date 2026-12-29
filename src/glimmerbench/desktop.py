@@ -10,7 +10,7 @@ import shlex
 import shutil
 import subprocess
 
-from . import profile
+from . import policy, profile
 
 GPU_IDLE_ISSUE = "Dedicated GPU idleness unverified"
 GIB = 1024**3
@@ -166,7 +166,7 @@ def concerns(s):
     for label, value, ceiling, hw in (
         ("CPU Tctl", s["cpu_c"], 85, s["cpu_crit"]),
         ("dedicated edge", d.get("edge"), 80, d.get("edge_crit")),
-        ("dedicated junction", d.get("junction"), 100, d.get("junction_crit")),
+        ("dedicated junction", d.get("junction"), policy.JUNCTION_WARNING_C, d.get("junction_crit")),
         ("dedicated memory", d.get("mem"), 90, d.get("mem_crit")),
         ("integrated edge", i.get("edge"), 85, i.get("edge_crit")),
     ):

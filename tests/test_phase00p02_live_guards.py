@@ -103,6 +103,22 @@ class Guards(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.check()
 
+    def test_hotspot_warning_boundary_and_reset(self):
+        gpu = self.obs["host"]["dedicated"]
+        for value in (95, 99.9, 94.9, 95, 95):
+            gpu["junction"] = value
+            self.assertEqual(bool(self.check()), value >= 95)
+            self.assertEqual(g.recovered(self.obs, self.base), value < 95)
+        with self.assertRaisesRegex(RuntimeError, "junction temperature"):
+            self.check()
+
+    def test_hotspot_immediate_stop_and_lower_driver_limit(self):
+        gpu = self.obs["host"]["dedicated"]
+        for value, critical in ((100, 110), (100, None), (93, 93)):
+            gpu.update(junction=value, junction_crit=critical)
+            with self.subTest(value=value, critical=critical), self.assertRaisesRegex(RuntimeError, "Critical"):
+                self.check()
+
     def test_peers_identity_paging_and_faults(self):
         for key,value in (("peers",["127.0.0.1:99"]), ("resident",[{"name":"other"}]),
                           ("independent",True), ("kernel",None), ("service",{"kernel":1})):

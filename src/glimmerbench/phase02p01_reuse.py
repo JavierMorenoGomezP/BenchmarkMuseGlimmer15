@@ -68,7 +68,8 @@ def plan(sleep=False):
         "limits": {
             "warning_critical_free_gib": {"ram": [6, 4], "vram": [3, 2]},
             "warning_critical_psi_full_avg10": [5, 20],
-            "warning_critical_c": {"edge": [80, 90], "junction": [100, 105], "mem": [90, 100],
+            "warning_critical_c": {"edge": [80, 90], "junction": [policy.JUNCTION_WARNING_C, policy.JUNCTION_STOP_C],
+                                   "mem": [90, 100],
                                    "integrated": [85, 95], "cpu": [None, 85]},
             "lower_sensor_limits_apply": True, "max_swap_pages_delta": 0,
             "watchdog_stale_seconds": 4, "power_cap_w": profile()["power_cap_w"],

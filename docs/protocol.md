@@ -63,9 +63,11 @@ Run a separate watchdog process on a monotonic 1 Hz cadence before loading, duri
 | Available system RAM | ≤6 GiB | ≤4 GiB |
 | Free dedicated VRAM | ≤3 GiB | ≤2 GiB |
 | Full memory PSI avg10 | ≥5% | ≥20% |
-| GPU edge / junction / memory | ≥80 / 100 / 90 °C | ≥90 / 105 / 100 °C |
+| GPU edge / junction / memory | ≥80 / 95 / 90 °C | ≥90 / 100 / 100 °C |
 | iGPU edge | ≥85 °C | ≥95 °C |
 | CPU Tctl | — | ≥85 °C |
+
+The dedicated GPU hotspot uses `junction-95-100-v2`. Three consecutive samples at or above 95 °C stop active work. A single sample at or above 100 °C stops it immediately. A lower reported critical value takes priority. These are software thresholds. The [AMDGPU driver](https://docs.kernel.org/gpu/amdgpu/thermal.html) reports separate critical and emergency sensor values.
 
 Stop for paging growth, unavailable required telemetry, stale sample (≥4 s), new serious fault, competing client, changed identity, truncated input, invalid stream or any deadline. Set whole-request and whole-queue monotonic deadlines independently of socket inactivity. No token can reset them. On Ctrl+C during execution or a stop, close only the owned connection and bound worker cancellation/join to five seconds. Continue observing idle expiry and recovery. If work might still be running, retain the incomplete evidence and block subsequent work.
 
@@ -107,7 +109,7 @@ The 720-second wall includes admission, both calls, cooling and cleanup. Stop at
 
 ## 06 · Input occupancy and effort
 
-One owner-run `phase03p02_occupancy` queue uses configuration `occupancy-effort-v1`. It tests how much Python text the model can search accurately and how requested effort affects latency, generation length and headroom. It measures independent cold calls. Keep the 05 lock, admission, identity, iGPU routing, watchdog, power, paging, thermal, cooling, cancellation and release checks. Verify the pinned 03d, 03e, 04 and 05 evidence before admission. Preserve one baseline and the original paging counters throughout.
+One owner-run `phase03p02_occupancy` queue uses configuration `occupancy-effort-v1`. It tests how much Python text the model can search accurately and how requested effort affects latency, generation length and headroom. It measures independent cold calls. Keep the 05 lock, admission, identity, iGPU routing, watchdog, configured power cap, paging, thermal, cooling, cancellation and release checks. Verify the pinned 03d, 03e, 04 and 05 evidence before admission. Preserve one baseline and the original paging counters throughout.
 
 Use the same model digest and automatic placement, one fresh streamed chat per case, temperature 0, seed 7900, truncation disabled and 5 s expiry. The fixed 2,048-token output budget gives all four efforts the same room for reasoning. Leave another 512 tokens free in the requested context. The `lookup-v1` generator creates a deterministic Python dictionary of six-digit key/value pairs. The final print statement asks for the first, middle or last key. The answer comes from the generator. No code is executed. Row counts estimate template overhead and tokenization from the local vocabulary and 185-token control. Require the actual reported prompt count within ±2% of target and the full output allowance plus reserve to fit. A missing count or size mismatch stops the comparison.
 
@@ -124,6 +126,44 @@ At each window the matched middle prompt runs low through xhigh at 2K and in rev
 Estimate 25–55 minutes. Limit the whole queue to 36 requests and 5,400 s including admission, cooling and cleanup. Reserve 180 s for the next request, 5 s for cancellation and 45 s for release before every dispatch. No retry or explicit unload. One optional power-off countdown follows finalization. On a stop or interruption preserve the full directory, inspect the last dispatch, response, case, telemetry and terminal files, and review recovery before designing a new attempt. A later invocation cannot silently restart the queue.
 
 Report passed cases out of planned, actual counts, latencies, reported rates, headroom and the three-repeat range. Only credit low input targets with all three positions passed. For complete four-effort sets compare paired total time minus low, with median, range and coverage across the four window/input pairs. Total includes loading. Inspect load and first-visible times separately. Each matched condition has one observation. The repeat block characterizes one low case only. A pass supports choosing inputs for programming trials. An error limits the observed scope and requires review. This test cannot establish a coding default, sustained throughput or a maximum usable context.
+
+### Occupancy power monitoring
+
+Under `occupancy-power-v2`, the benchmark checks the configured 272 W cap and logs measured watts throughout admission, work and cleanup. The [Linux AMDGPU sensor documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html) distinguishes the selected cap (`power1_cap`) from reported average power (`power1_average`). The watchdog samples about once per second. It cannot determine the duration of a peak between samples.
+
+Record the peak and count of readings above the configured cap per case, including release. Measured wattage alone never creates a warning, cancels a call or blocks admission, cooling or release, even for sustained readings. A changed or unavailable cap, missing power reading, changed fan or clock mode, or critical temperature still stops the test. Keep all other warning streaks and resource gates. This is a benchmark decision. It does not change the device settings or establish sustained stability.
+
+### Reviewed occupancy resume
+
+**Closed.** The [sixth attempt](state.md#06b--occupancy-complete) completed cases 30–36. The following rules document the final authorized continuation. The sixth directory blocks further resumes.
+
+The first two attempts stopped during case 4 cleanup. The third stopped on measured power. The [fourth attempt](state.md#06b--case-22-release-stop) passed cases 4–21 and stopped during case 22 cleanup. The [fifth attempt](state.md#06b--display-stop-before-case-30) passed cases 22–29 before the display check stopped the queue. Only `fa7602b1038e49b6b4b5231f057e7e7a` was eligible for one explicit `--resume RUN_ID`. Under the client locks require the five reviewed directories, pinned digests over all filenames and file hashes, ordered parent links, matching workload, original limits for each attempt, per-case passes and all five stop outcomes, including verified release of case 29 and no dispatch for 30. Preserve all directories. Repeat all prerequisite checks and establish a fresh idle baseline, cooling and zero paging under the independent watchdog. Pre-start refusal dispatches nothing. An extra attempt directory blocks another resume, even after interruption.
+
+Use `occupancy-release-v4` for the occupancy and initial large-window lookups. The watchdog reads host resources before checking residency and processes. Those observations can span different stages of unloading. Worker identity remains mandatory throughout residency. After normal completion, only the first empty residency sample may show one different identified Ollama service worker. Require no peers, foreign workers or warnings, valid telemetry, stable paging and all active resource limits. Record transition time, GPU activity and VRAM use. Do not count this sample toward idle or require RAM and VRAM to have returned to baseline yet. Require the worker to be gone at the next sample. Persistent or returning workers, renewed residency, lost monitoring or a competing client invalidate release.
+
+Keep the original 45 s deadline. Require three continuous seconds with empty residency, no worker or peers, 0% GPU activity, free VRAM within 512 MiB of baseline or better, available RAM within 1 GiB or better and all other recovery checks passing. Never kill a service process or issue an unload.
+
+Under `occupancy-display-v2`, require an enabled iGPU display and zero enabled XTX outputs at admission. Recheck the counts after the idle baseline and between calls. If both GPUs have zero enabled outputs between calls and the iGPU still reports a connected monitor, record the affected case and ports, prompt the owner to wake the display and wait once for up to 120 s within the queue budget. Keep the locks, watchdog, resource checks and idle requirement throughout. An enabled XTX output, missing device, no connected iGPU display, changed enabled counts on wake or failed monitoring stops the queue. On wake record the counts, repeat the normal cooling checks and recheck routing before continuing. Never dispatch while waiting or change desktop settings.
+
+The sixth run stored its parent ID and five digests. It began with a fresh cold 32K high-effort request for case 30 (10K middle). Its limits were seven calls, 180 s per call and 5,400 s for the invocation. No automatic retries. The sixth run's `cases` contains only new records. Combine the original three verified cases with the 18 verified cases from the fourth attempt, eight from the fifth and new outcomes in order. Retain the failed cases separately. Both 2K effort comparisons and the 32K comparison at 10K input span separate attempts and may reflect different baseline conditions. Treat timings as descriptive.
+
+## 06c · Initial large windows
+
+`phase03p03_windows` tests whether each larger per-request window becomes resident and supports exact middle retrieval at two input sizes. Use one explicit ascending queue. The independent variable in the first call of each pair is `num_ctx`. The second changes the input within that window. Both calls start with no resident model.
+
+| Calls | Requested and required resident context | Matched input target | Half-window input target |
+|---|---:|---:|---:|
+| 1–2 | 65,536 | 20,480 | 32,768 |
+| 3–4 | 98,304 | 20,480 | 49,152 |
+| 5–6 | 131,072 | 20,480 | 65,536 |
+
+Require the pinned predecessor chain through all six occupancy attempts and the terminal 36/36 pass. Record the last run ID and digest. Verify both the unit setting and reported serving default remain 32,768 and the pinned model supports 131,072 or more. Leave the service untouched. A default alone cannot establish the active window. Check the observed model digest, worker, GPU activity and exact resident context during each request. A rejected request, clamped context, lost worker or absent observation cannot pass.
+
+Use configuration `initial-windows-v1`, the existing `lookup-v1` generator and `lookup-integer-v1` scorer. Reuse the exact 32K middle control (20,482 evaluated tokens historically, answer 665033). Within each half-window prompt look up the middle key of a newly sized deterministic table. All requests use one fresh user message, automatic placement, low effort, seed 7900, temperature 0, truncation disabled, 2,048 output, 512 reserve and 5 s expiry. Require actual input within ±2% of its target, exact visible integer and normal stop below the output limit. Save the prompt hash, actual counts, timings, rates and minimum free VRAM separately for each call.
+
+Keep the shared locks, independent watchdog, zero paging, configured 272 W cap with measured watts logged, junction warning at 95 °C and immediate stop at 100 °C, other resource limits, iGPU display checks and cooling schedule from 06b. Require **>3 GiB** minimum sampled free VRAM on every case and verified release under `occupancy-release-v4` before advancing. Apply the same monitored display wake interval between calls. Estimate 6–18 minutes. Limit this queue to six calls and 2,400 s including admission, cooling and release, with 180 s per request, 5 s for cancellation and 45 s for release. No retries, unload or automatic continuation. One optional power-off countdown follows finalization.
+
+Stop at the first failure. Preserve partial records and report the last context with both calls verified. A later invocation is blocked pending review. Compare latency and headroom across windows only on the fixed prompt. The second calls change both input size and window across pairs. One observation per condition cannot establish full capacity, sustained stability or programming quality. Review before order 07.
 
 ## Evidence and comparisons
 

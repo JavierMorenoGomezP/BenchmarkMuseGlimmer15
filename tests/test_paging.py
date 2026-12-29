@@ -148,8 +148,23 @@ class PagingTests(unittest.TestCase):
                 connector.mkdir()
                 (connector/"enabled").write_text(state)
             self.assertEqual(paging.display_outputs(drm),{"0x164e":1,"0x744c":0})
+            (drm/"card2-HDMI-A-1/enabled").write_text("disabled")
+            (drm/"card2-HDMI-A-1/status").write_text("connected")
+            with self.assertRaisesRegex(paging.InactiveDisplay, "iGPU=0, XTX=0.*card2-HDMI-A-1"):
+                paging.display_outputs(drm)
             (drm/"card1-HDMI-A-1/enabled").write_text("enabled")
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "iGPU=0, XTX=1") as failure:
+                paging.display_outputs(drm)
+            self.assertNotIsInstance(failure.exception, paging.InactiveDisplay)
+            (drm/"card1-HDMI-A-1/enabled").write_text("disabled")
+            (drm/"card2-HDMI-A-1/status").write_text("disconnected")
+            with self.assertRaisesRegex(RuntimeError, "No connected iGPU"):
+                paging.display_outputs(drm)
+            (drm/"card1-HDMI-A-1/enabled").write_text("unknown")
+            with self.assertRaisesRegex(RuntimeError, "Unknown display"):
+                paging.display_outputs(drm)
+            (drm/"card1-HDMI-A-1/enabled").unlink()
+            with self.assertRaises(FileNotFoundError):
                 paging.display_outputs(drm)
 
     def test_old_control_cannot_unlock_display_repeat(self):

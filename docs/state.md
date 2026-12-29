@@ -1,10 +1,117 @@
 # Session handoff · 2026-12-29
 
-**Next action** — Review the offline preview and fresh desktop preflight, then run `phase03p02_occupancy` once if clear. See [owner commands](#owner-commands). Order 05 is complete.
+**Next action** — After a clean fresh preflight, use the [owner commands](#owner-commands) for one `phase03p03_windows` queue. Review the initial 64K, 96K and 128K results before preparing programming quality, output or multi-turn work. Keep all six completed occupancy directories.
+
+## FIX-20261229-06c · Initial large windows
+
+[Order 06c](protocol.md#06c--initial-large-windows) is ready for an owner-run comparison. All 142 offline tests passed, including 15 focused tests for the new phase. Both CLI previews passed. The pinned evidence chain through 36/36 verified locally. Each 20K request matches the saved 32K middle control except for `num_ctx`. That historical request evaluated 20,482 tokens, returned 665033 in 24.866 s and had 4.626 GiB minimum free VRAM. It is a historical comparison only.
+
+The second call at each tier targets half the requested window. The runner must see 65,536, 98,304 or 131,072 in residency as appropriate, even though the reviewed service default remains 32,768. Actual allocation, evaluated sizes, latency, memory and retrieval at these windows are unknown until the live run. No inference, shutdown or service changes were performed during preparation.
+
+## 06b · Occupancy complete
+
+Owner run `06b978f7a5de4a6499ac5755b2b7ba07` finished cases 30–36 after the 29 verified passes linked through `fa7602b1038e49b6b4b5231f057e7e7a`. All 36 planned cases have an exact integer, verified input and context, hardware completion, sufficient headroom and verified release. The six attempts dispatched 40 calls. Three earlier dispatches stopped during release and one on power. A separate display stop occurred between calls. No display wait was logged on the final attempt, so the wake path remains verified offline only.
+
+The CLI review returned 0. All 127 offline tests passed. The five earlier directory digests match. The final directory digest under `phase03p02_occupancy.evidence_digest` is `50d8432b040f04aab330872bffbaa118c2c5a1dca27ebbe1d781b271ce4806f0`. The 36 passing dispatch, response and result records agree with their fixtures and expected answers.
+
+### Context and input length
+
+Low effort returned the correct value at all three positions in each row. Values below are medians across start, middle and end, excluding repeats. Times are seconds from independent cold requests. Rates are runtime-reported tokens per second. Cache counts and visible token counts were unavailable, so uncached prompt speed remains unknown.
+
+| Context | Evaluated input | Load | First visible | Total | Prompt rate | Generation rate |
+|---:|---:|---:|---:|---:|---:|---:|
+| 16,384 | 2,051 | 3.273 | 5.973 | 5.973 | 1,025 | 92.6 |
+| 16,384 | 6,146 | 3.260 | 10.121 | 10.121 | 1,024 | 72.3 |
+| 16,384 | 10,241 | 3.274 | 14.218 | 14.240 | 1,014 | 73.6 |
+| 32,768 | 2,051 | 3.257 | 5.986 | 5.986 | 1,017 | 92.7 |
+| 32,768 | 6,146 | 3.275 | 10.146 | 10.146 | 1,022 | 72.2 |
+| 32,768 | 10,241 | 3.264 | 14.159 | 14.200 | 1,015 | 73.7 |
+| 32,768 | 20,482 | 3.277 | 24.825 | 24.826 | 991 | 75.7 |
+
+For the 15 identical prompt and effort pairs, 32K minus 16K total time had a median of +0.012 s (range −0.059 to +0.500 s). Minimum sampled free VRAM fell by a median 57.98 MiB (57.96–58.01 MiB). The lowest values across passing cases were 4.679 GiB at 16K and 4.622 GiB at 32K, both above the 3 GiB advancement gate. The three 16K repeats ranged from 4.68303 to 4.68305 GiB free.
+
+### Matched reasoning effort
+
+All four requested efforts answered all four middle lookups correctly. Each cell is one cold call, including load. Three rows span attempts. Differences are descriptive.
+
+| Context | Evaluated input | Low | Medium | High | Xhigh |
+|---:|---:|---:|---:|---:|---:|
+| 16,384 | 2,051 | 5.973 s | 9.049 s | 10.614 s | 11.342 s |
+| 16,384 | 10,241 | 14.259 s | 14.946 s | 28.401 s | 30.776 s |
+| 32,768 | 2,051 | 5.986 s | 9.116 s | 10.818 s | 11.372 s |
+| 32,768 | 10,241 | 14.200 s | 14.904 s | 28.901 s | 30.788 s |
+
+Across 4/4 pairs per comparison, the median added time over low was 1.890 s for medium (0.687–3.130), 9.487 s for high (4.641–14.701) and 10.951 s for xhigh (5.369–16.588). At 10,241 tokens, the middle lookup generated 63, 122, 1,181 and 1,442 tokens respectively at both windows. The output cap was 2,048. Low is the fastest measured retrieval option. Coding accuracy, a 4,096-token output budget, full 32K occupancy and sustained inference remain untested here.
+
+### Resource and runtime review
+
+The last seven calls recorded 287 samples over 286 s. Junction, edge and GPU memory peaked at 83, 57 and 70 °C. Power peaked at 310 W, with 57 samples above the unchanged 272 W cap. Available RAM stayed above 24.58 GiB. Service major faults were zero. Dedicated memory use returned to 26.65 MiB. Across all six attempts, 1,582 samples showed peaks of 83 °C junction, 58 °C edge, 74 °C memory and 326 W, with the cap fixed at 272 W. No observed host or service swap-in/out or new monitored journal faults.
+
+The saved backend, KV, draft and projector fields are null. Separately, the Ollama journal for 13:37:51–13:43:15 UTC showed seven successful chats with no truncation, ROCm on the RX 7900 XTX, 53/53 target and 6/6 draft layers offloaded and DFlash2 draft acceptance on each. Target K and V used Q4_0. The full-context GPU buffer was 117.01 MiB at 32K versus 58.51 MiB at 16K in the fourth attempt. The sliding-window target buffer was 32.93 MiB and the F16 draft buffer 60 MiB. Projector use for these text prompts remains unknown.
+
+## 06b · Display stop before case 30
+
+Owner run `fa7602b1038e49b6b4b5231f057e7e7a` passed cases 22–29. All eight dispatches and case results match the plan and summary. Case 22 completed with verified release under v4. Case 29 returned the exact middle lookup at 10,241 evaluated tokens with xhigh in 30.788 s and released cleanly. The next display check failed before any case 30 dispatch. In total 29 of 36 cases have passed. At 32K, the 2K and 6K low sets are complete. The 10K set and all 20K lookups remain open.
+
+Across 316 samples over 315 s, peak junction, edge and memory were 82, 58 and 74 °C. Power peaked at 299 W with the cap fixed at 272 W. Minimum sampled free VRAM was 4.622 GiB during the eight calls and available RAM stayed above 24.58 GiB. No observed swap-in/out, two service major faults and no new monitored journal faults.
+
+At admission and during review one iGPU output was enabled and zero XTX outputs were enabled. The old error did not record counts at the stop. A 300 s desktop idle delay makes blanking plausible. The evidence cannot distinguish blanking from a routing change or disconnection. The previous case 22 release stop was a separate worker transition.
+
+[Display policy v2](protocol.md#reviewed-occupancy-resume) retains the active output requirement and adds a monitored wake interval between calls. All 127 offline tests passed, including a simulated seven-call completion. Both previews begin with the 32K, 10K middle high case. The five pinned attempts validate offline. Review returned 2 at this stop.
+
+## 06b · Case 22 release stop
+
+Owner run `40cc7c1bc82c4887aa7285d9c4d9567b` contributed 18 new passes. All 19 new per-case files match the summary. Across linked attempts the 15 cases at 16K, three repeats and first three at 32K passed. The 16K low retrieval sets passed at all three positions with 2,051, 6,146 and 10,241 evaluated tokens. The three fresh repeats of the 10K start lookup had 4.68303–4.68305 GiB minimum free VRAM. All four efforts returned the exact middle lookup at both matched sizes.
+
+| 16K input | Low total | Medium total | High total | Xhigh total |
+|---|---:|---:|---:|---:|
+| 2,051 tokens | 5.973 s | 9.049 s | 10.614 s | 11.342 s |
+| 10,241 tokens | 14.259 s | 14.946 s | 28.401 s | 30.776 s |
+
+These single cold timings are descriptive. The 2K comparison spans two attempts. At 32K, case 22 (2,051 tokens, middle, high) answered correctly in 10.615 s with a normal stop. Its first empty residency observation showed a different worker, no peers, 19% GPU activity and 4,161 MiB of VRAM used against about 27 MiB baseline. The v3 check required baseline memory recovery at that transition and stopped before the next observation. In two earlier successful releases, the first empty samples still showed 19,546 and 19,822 MiB used respectively, then about 27 MiB a sample later. The changed worker's purpose and the subsequent release remain unknown.
+
+Across 839 observations the GPU edge, hotspot and memory peaked at 58, 82 and 74 °C. Power peaked at 326 W with the setting unchanged at 272 W. Available RAM stayed above 24.72 GiB. No observed host or service swap-in/out, new kernel matches or service fault matches. Six service major faults. A later read-only desktop preflight found no blockers, clients or resident models and zero dedicated GPU activity.
+
+[Release policy v4](protocol.md#reviewed-occupancy-resume) separates the first transition from credit for stable recovery. Offline replay verified all 18 earlier releases in this run. The trace ending at case 22 remained unverified without follow-up observations. Synthetic stable idle for three seconds passed. A persistent worker or returning model failed. All 121 offline tests passed, including a simulated 15-call continuation, and both CLI previews showed case 22 first.
+
+## 06 · Hotspot threshold update
+
+The dedicated GPU junction warning now starts at 95 °C and the immediate stop at 100 °C. All 140 occupancy samples reported a 110 °C critical limit. The three short attempts peaked at 72, 63 and 66 °C, respectively. Reassess after sustained measurements. Edge, memory, cooling, paging and power rules are unchanged. The three pinned runs retain their recorded 100/105 °C settings. All 119 offline tests passed and both resume previews showed the new limits. All three prior passes still verify.
+
+## 06 · Measured power stop
+
+Owner resume `df0e88e13fde4e528c2d754e179ddd4b` repeated case 4. The configured cap read 272 W in all 20 recorded samples. An isolated 282 W reading cleared, then 281, 295 and 275 W readings at about +7.90, +8.90 and +9.90 s triggered the former three-warning stop. Those observations span 2.00 s. Duration between samples is unknown. The service journal confirmed cancellation. No terminal answer was scored. Release passed with 3.001 s of consecutive idle observations.
+
+Peak GPU edge, junction and memory temperatures were 40, 66 and 54 °C. Minimum sampled free VRAM was 4.68 GiB. No host or service swap-in/out, service major faults, new kernel matches or service fault matches were observed. These observations cover a short cancelled request.
+
+The owner selected [occupancy-power-v2](protocol.md#occupancy-power-monitoring). Keep the 272 W setting and mandatory telemetry. Record peak watts and above-cap counts without a wattage-only stop. Replaying all 20 saved samples reproduced the previous stop on sample 11 and yielded no resource warning under the new rule. This replay cannot supply the missing answer. All 117 offline tests passed, including a simulated 33-call continuation and tests for missing power telemetry, changed cap and thermal stops. Both preview modes passed. A later desktop preflight found the configured cap at 272 W, zero dedicated GPU activity, no residents or clients and no blockers. No live continuation was dispatched.
+
+## 06 · Second release stop
+
+Owner resume `347cd44762e445938007be8aaf24ac1b` repeated only case 4 from `573e0996e3924564a34d81beddc55224`. The correct answer took 10.618 s with 2,051 prompt and 500 generated tokens. Minimum sampled free VRAM was 4.68 GiB. Three readings exceeded the 272 W cap with a peak of 279 W and at most two consecutive excursions. No host or service swap-in/out or service major faults were observed. The journal showed a successful chat, no truncation and idle slots.
+
+About 5.29 s after the response, the first empty residency sample showed one different worker in the service cgroup, zero peers, GPU activity at 100% and about 438 MiB of VRAM used. Usage was about 411 MiB above baseline, inside the existing 512 MiB recovery allowance. The v2 transition check required 0% activity, so it stopped before the next observation. The worker's role, subsequent lifetime and the duration of GPU activity are unknown. Both releases remain unverified. A later read-only desktop preflight found no blockers, resident models or clients, and 0% dedicated GPU activity.
+
+[Release policy v3](protocol.md#reviewed-occupancy-resume) allows a busy transition sample while keeping full idle verification. Both traces were replayed offline. With no further observations, a persistent worker or returning residency, neither passed. Adding four synthetic idle samples spanning three seconds allowed verification. All 112 offline tests passed, including a simulated 33-call continuation. The third attempt used this release policy.
+
+## 06 · Release stop and recovery review
+
+Owner run `phase03p02_occupancy/573e0996e3924564a34d81beddc55224` stopped at case 4. Each of four cold 16K calls evaluated 2,051 prompt tokens, answered correctly, stopped normally and had at least 4.68 GiB free dedicated VRAM. All four case records match the terminal summary. No host or Ollama swap-in/out was observed. The service recorded two major faults. Eight samples exceeded the unchanged 272 W cap with a peak of 301 W, at most two consecutively. Their cause remains unknown.
+
+| Case | Generated tokens | Total time | Release |
+|---|---:|---:|---|
+| Start, low | 51 | 5.873 s | Verified |
+| Middle, low | 66 | 5.973 s | Verified |
+| Middle, medium | 305 | 9.049 s | Verified |
+| Middle, high | 500 | 10.542 s | Unverified |
+
+At the first empty residency sample about 5.34 s after the fourth HTTP response, the watchdog saw one different worker in the service cgroup. The GPU was 0% busy with about 27 MiB VRAM used, no peers and no reported service fault. The journal showed a successful chat, no truncation and idle slots. The worker's purpose and lifetime are unknown. Monitoring stopped before the three-second release interval could be established. A later desktop inventory had no blockers, clients or resident models and zero dedicated GPU activity. That snapshot cannot verify the original release.
+
+For the first resume, release policy v2 required a fully idle GPU at the transition. All 106 offline tests then passed. Replaying the saved final sample left the release unverified without follow-up observations. The simulated resume dispatched 33 calls with one mocked optional countdown. Both resume previews and the original evidence fingerprints were checked. No service or hardware controls changed.
 
 ## 06 · Offline qualification
 
-All 96 standard-library tests passed, including 16 for the new queue. Both preview modes passed. The pinned control, load, reuse and allocation evidence verified locally. No new live measurements. The [protocol](protocol.md#06--input-occupancy-and-effort) now requires **>3 GiB** minimum sampled free VRAM for each new case. The warning and immediate stop remain at ≤3 and ≤2 GiB. No hardware controls changed.
+All 96 standard-library tests passed, including 16 for the new queue. Both preview modes passed. The pinned control, load, reuse and allocation evidence verified locally. This qualification preceded the owner run above. The [protocol](protocol.md#06--input-occupancy-and-effort) now requires **>3 GiB** minimum sampled free VRAM for each new case. The warning and immediate stop remain at ≤3 and ≤2 GiB. No hardware controls changed.
 
 The queue compares low, medium, high and xhigh on matched middle lookups at about 2K and 10K actual input in both 16K and 32K contexts. It also checks lookup position, 6K and 20K input and three independent repeat loads. The local vocabulary estimate was within three tokens of each target. Only runtime counts qualify. One failure stops later cases, including 32K if 16K fails. Larger windows and sustained active sessions remain separate proposals.
 
@@ -70,7 +177,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-These commands preview the next queue offline. Previewing with the power-off flag has no side effects.
+Review the completed occupancy series and preview the six new calls offline. Neither preview can start inference or power off the PC.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -78,11 +185,12 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase03p02_occupancy
-python3 -m glimmerbench preview phase03p02_occupancy --sleep
+python3 -m glimmerbench review phase03p02_occupancy
+python3 -m glimmerbench preview phase03p03_windows
+python3 -m glimmerbench preview phase03p03_windows --sleep
 ```
 
-On the desktop, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
+Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
 
 ```bash
 id -nG
@@ -97,30 +205,29 @@ python3 -m glimmerbench preflight --wake-gpu
 
 ### Run once after a clean preflight
 
-Choose **one** command. The first leaves the PC on.
+Keep the display active on the iGPU. If it blanks, wake it promptly. Choose one command. The first leaves the PC on.
 
 ```bash
-python3 -m glimmerbench run phase03p02_occupancy
+python3 -m glimmerbench run phase03p03_windows
 ```
 
-Alternatively, request normal power-off after terminal handling and one visible 120-second countdown.
+The alternative requests normal power-off after terminal handling and one visible 120-second countdown, including on failure or pause.
 
 ```bash
-python3 -m glimmerbench run phase03p02_occupancy --sleep
+python3 -m glimmerbench run phase03p03_windows --sleep
 ```
 
-Expect 25–55 minutes, at most 36 chats, 180 s each and 90 minutes total before any countdown. Ctrl+C during execution pauses and starts cleanup. If you selected power-off, Ctrl+C **during the countdown** cancels it. Each cold case has a 45 s release window within the queue limit. No explicit unload or automatic retry.
+Allow about 6–18 minutes, at most 40 minutes before any countdown. Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels power-off. A pre-start refusal cannot initiate shutdown. The runner allows six cold requests, 180 s each and zero retries. A stopped queue needs review before another attempt.
 
 ### Review offline
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench review phase03p02_occupancy
-python3 -m json.tool .local/runs/phase03p02_occupancy/*/result.json
+python3 -m glimmerbench review phase03p03_windows
 ```
 
-Check the achieved input sizes, individual scores, minimum free VRAM and peak power before interpreting paired differences. Review exits with code 2 for an unsuccessful queue or missing/inconsistent evidence. If interrupted, inspect the last dispatch, response, per-case result and samples under `.local/runs/phase03p02_occupancy/`. Preserve everything and review recovery before further testing. See the [experiment register](experiments.md) for subsequent decisions.
+Review exits with code 2 for an unsuccessful queue or missing/inconsistent evidence. Check requested and observed context, actual input, latency, minimum free VRAM, answer and release per call. Only a passing pair qualifies a tier. Preserve all evidence under `.local/runs/phase03p03_windows/<run-id>/`. Inspect the last dispatch, response, case and telemetry after interruption. See the [experiment register](experiments.md) for subsequent decisions.
 
 ## Earlier cold attempts
 
