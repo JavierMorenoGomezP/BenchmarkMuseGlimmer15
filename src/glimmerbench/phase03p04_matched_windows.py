@@ -223,12 +223,12 @@ def runtime_settings(dispatch, released, deadline):
     return parse_journal(result.stdout.splitlines(), dispatch, released)
 
 
-def controlled(case):
+def controlled(case, expected_input=EVALUATED):
     info = case.get("runtime_settings") or {}
     metrics = case.get("metrics", {})
     if (info.get("n_ctx") != [case["requested_context"]] * 2
             or info.get("n_batch") != [BATCH] * 2 or info.get("n_ubatch") != [BATCH] * 2
-            or info.get("prompt_tokens") != EVALUATED or metrics.get("prompt_eval_count") != EVALUATED):
+            or info.get("prompt_tokens") != expected_input or metrics.get("prompt_eval_count") != expected_input):
         return False
     for phase, count in (("prompt", "prompt_eval_count"), ("generation", "eval_count")):
         duration = metrics.get("prompt_eval_duration" if phase == "prompt" else "eval_duration")
@@ -238,21 +238,23 @@ def controlled(case):
     return True
 
 
-def qualify(case, released, deadline):
+def qualify(case, released, deadline, expected_input=EVALUATED):
     """Always keep the completed case and release outcome, even if journal verification fails."""
     try:
         info = runtime_settings(case["dispatch_monotonic"], released, deadline)
         case["runtime_settings"] = info
         if time.monotonic() >= deadline:
             raise TimeoutError("Queue deadline during batch verification")
-        if not controlled(case):
+        if not controlled(case, expected_input):
             raise ValueError(f"Unmatched context, batch, input or rate evidence: {info}")
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as exc:
         case["comparison_error"] = f"Cannot verify matched settings ({type(exc).__name__})"
         if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
             case["comparison_error"] += f": {exc}"
         case["passed"] = False
-    case["comparison_verified"] = case["passed"]
+        case["comparison_verified"] = False
+    else:
+        case["comparison_verified"] = True
 
 
 def summary(records, efforts=EFFORTS):

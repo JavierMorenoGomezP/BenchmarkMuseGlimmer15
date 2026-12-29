@@ -1,6 +1,40 @@
 # Session handoff · 2026-12-29
 
-**Next action** — After a fresh preflight with an empty `blockers` list, use the [owner commands](#owner-commands) to resume the low, medium and high comparison at case 12 (96K high) with the temporary GNOME idle inhibitor. Preserve all prior evidence. Review the result before another attempt or phase.
+**Next action** — After a fresh preflight with `"blockers": []`, use the [owner commands](#owner-commands) for one `phase04p01_effort` queue. Keep all earlier evidence directories.
+
+## FIX-20261229-07 · Programming quality and reasoning
+
+[Order 07](protocol.md#07--programming-quality-and-reasoning) is ready offline. Six synthetic Python repair tasks run twice at low, medium, high and xhigh. Each effort receives 8,192 output tokens. The analysis separates repeatable gains and regressions from inconsistent performance, wrong regression predictions, invalid answers and exhausted output. A successful comparison can include quality failures. The live result and any programming recommendation remain open.
+
+All 187 offline tests passed, including 17 focused tests. Both previews and the pinned predecessor chain verified locally. Simulated calls covered perfect results, adjacent gains and losses, quality misses, output exhaustion, monitoring and release errors, one optional countdown and offline rescoring. No live programming calls were sent.
+
+## 06d · Matched window results
+
+Owner run `36cb9d16d44c49cf9b8a786a99c7b8a4` completed cases 12–30 after 11 verified passes through `53b61fe40af446e7b83377256ef2aec7`. All 30 cases in the revised low, medium and high comparison returned 524479, verified the controls, exceeded 3 GiB free dedicated VRAM and released cleanly. The original four-effort design remains incomplete. Across four attempts there were 32 dispatches, including two unsuccessful 16K xhigh calls with no visible answer at 2,048 and 5,120 output tokens.
+
+Each cold request used the same middle lookup with 10,241 evaluated tokens, temperature 0, seed 7900 and 2,048 output. Both batch and microbatch were verified at 512 for target and draft. Each speed below is the median of two sweeps in opposite orders. Free VRAM is the minimum over six passing calls per window.
+
+| Window | Low tok/s | Medium tok/s | High tok/s | Minimum free GiB |
+|---|---:|---:|---:|---:|
+| 16K | 79.23 | 66.69 | 85.14 | 5.235 |
+| 32K | 79.26 | 66.66 | 85.14 | 5.178 |
+| 64K | 79.33 | 66.52 | 85.12 | 5.063 |
+| 96K | 79.45 | 66.51 | 84.96 | 4.950 |
+| 128K | 79.42 | 66.66 | 85.19 | 4.835 |
+
+Across ten calls per effort, generated counts and draft counts were identical within each effort. Times and rates are medians. Generation includes reasoning. Separate visible and cached token counts were unavailable.
+
+| Effort | Generated | Draft accepted / generated | Prompt tok/s | Generation tok/s | Total seconds |
+|---|---:|---:|---:|---:|---:|
+| Low | 67 | 49 / 72 | 947.37 | 79.34 | 14.93 |
+| Medium | 425 | 266 / 636 | 947.83 | 66.56 | 20.46 |
+| High | 810 | 571 / 952 | 949.43 | 85.10 | 23.59 |
+
+At fixed input, 128K versus 16K changed median generation rate by +0.24% at low, −0.05% at medium and +0.06% at high. Minimum free VRAM fell by about 410 MiB. Low delivered the answer fastest. Two observations per condition on one prompt cannot establish a speed advantage, full-window accuracy or a programming default.
+
+The up sweep crossed sessions after cases 3 and 11. The first call of the final attempt followed a reboot. At 96K high, total times were 40.40 and 23.63 s, with 20.16 and 3.28 s loading. Subtracting load leaves 20.24 and 20.35 s. Keep both observations. Of 557 Ollama major page faults in this attempt, 545 occurred by the first release. Observed host and service swap-in/out stayed at zero.
+
+The final 19 calls spanned 1,190 samples over 1,189 s. Junction, edge and memory peaked at 83, 58 and 74 °C. Power peaked at 402 W with 135 samples above the unchanged 272 W configured cap. No new monitored fault or display wait was recorded. No sustained-session conclusion follows from separately released cold calls.
 
 ## 06d · Display timeout before case 12
 
@@ -8,7 +42,7 @@ Run `53b61fe40af446e7b83377256ef2aec7` carried three verified passes from the ea
 
 The iGPU monitor was connected with neither GPU driving an active output. GNOME reported a 300 s idle delay, consistent with automatic blanking. The evidence cannot identify the exact trigger. Across 463 samples, peak junction, edge and memory temperatures were 83, 58 and 72 °C. Minimum sampled free dedicated VRAM was 4.95 GiB. No host or service swap traffic or new monitored journal faults appeared. Release was verified.
 
-The [display continuation](protocol.md#continuation-after-the-display-timeout) checks all three attempts and schedules only cases 12–30. Xhigh remains outside this comparison. All 170 offline tests passed, including 28 focused tests. Both previews start at the expected case. The GNOME wrapper launched an offline preview successfully. Long-duration display behavior still needs live verification.
+The [display continuation](protocol.md#continuation-after-the-display-timeout) checks all three attempts and schedules only cases 12–30. Xhigh remains outside this comparison. All 170 offline tests passed, including 28 focused tests. Both previews start at the expected case. The GNOME wrapper launched an offline preview successfully. The subsequent run completed with no recorded display wait.
 
 ## 06d · Second xhigh output stop
 
@@ -242,7 +276,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Review the completed series and preview the 19 remaining calls offline. Neither preview sends a chat or requests power-off.
+Review the completed series and preview the 48 programming calls offline. Neither sends a chat or requests power-off.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -252,8 +286,9 @@ python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
-python3 -m glimmerbench preview phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7
-python3 -m glimmerbench preview phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7 --sleep
+python3 -m glimmerbench review phase03p04_matched_windows
+python3 -m glimmerbench preview phase04p01_effort
+python3 -m glimmerbench preview phase04p01_effort --sleep
 ```
 
 Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
@@ -271,29 +306,29 @@ python3 -m glimmerbench preflight --wake-gpu
 
 ### Run once after a clean preflight
 
-Run from an unlocked terminal in the active Ubuntu GNOME desktop session. Leave the monitor on and other GPU clients idle. The wrapper requests idle inhibition for the command lifetime. It can delay automatic screen locking, so keep the PC attended. It changes no persistent setting. A manual lock or a sleeping monitor can still interrupt the run. Choose one command. The first leaves the PC on.
+Choose one command. Allow 45–100 minutes, at most two hours before the optional countdown. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p01_effort
 ```
 
 Alternatively, request normal power-off after terminal handling and one visible 120-second countdown. This includes failure or pause after queue start.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7 --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p01_effort --sleep
 ```
 
-Allow 15–45 minutes, up to 120 minutes before the optional countdown. Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels power-off. A stopped queue needs review before another attempt.
+Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels shutdown.
 
 ### Review offline
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench review phase03p04_matched_windows
+python3 -m glimmerbench review phase04p01_effort
 ```
 
-Check batch and microbatch, input, output counts, rates, minimum free VRAM, answer and release. A v4 pass has 11 carried and 19 new successes for 15 verified pairs. Both xhigh failures remain separate. Review exits with code 2 on failure or incomplete evidence. Preserve the directory under `.local/runs/phase03p04_matched_windows/<run-id>/` and inspect dispatch, response, case and telemetry after interruption.
+Check `status`, `comparison_verified` and `result.verified` first. A completed comparison has 48 verified measurements. The run exits 2 and reports `passed=false` if any answer misses, even if all measurements verified. Offline review returns 0 for a complete verified dataset and 2 for incomplete or inconsistent evidence. Inspect `adjacent`, the printed counterexamples, `by_effort` and `perfect_efforts`. Preserve the directory under `.local/runs/phase04p01_effort/<run-id>/`. Review any interruption before planning further work.
 
 ## Earlier cold attempts
 

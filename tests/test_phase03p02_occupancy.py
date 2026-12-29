@@ -124,7 +124,7 @@ class LookupFixture(QueueFixture):
             reply = self.replies.get(len(self.sent), {})
             if isinstance(reply, BaseException):
                 raise reply
-            metrics = {"prompt_eval_count": self.s.active_case["target_input"], "eval_count": 700, **reply}
+            metrics = {"prompt_eval_count": self.s.active_case.get("target_input", 320), "eval_count": 700, **reply}
             response = stream(metrics.pop("answer", expected), **metrics)
             return "result", live.read_answer(response, self.sent[-1], expected, max_input=limit,
                                               max_output=body["options"]["num_predict"])

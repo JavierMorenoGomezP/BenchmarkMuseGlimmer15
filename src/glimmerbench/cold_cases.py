@@ -3,17 +3,17 @@ import time
 
 from . import desktop, paging, profile, phase03p02_occupancy as occupancy
 from . import phase00p02_live_guards as guard, phase03p03_windows as windows
-from . import phase03p04_matched_windows as matched
+from . import phase03p04_matched_windows as matched, phase04p01_effort as effort
 
-LOOKUP_SERIES = (occupancy.ID, windows.ID, matched.ID)
+MEASURED_SERIES = (occupancy.ID, windows.ID, matched.ID, effort.ID)
 
 
 def check_display(s, label):
-    """Wait only between released lookup calls, never with a model loaded."""
+    """Wait only between released calls, never with a model loaded."""
     try:
         outputs = paging.display_outputs()
     except paging.InactiveDisplay as exc:
-        if s.plan["id"] not in LOOKUP_SERIES:
+        if s.plan["id"] not in MEASURED_SERIES:
             raise
         seconds = s.plan["display_wait_seconds"]
         started = time.monotonic()
@@ -69,7 +69,8 @@ def observe(record, obs):
 
 def execute(s):
     """Keep the original baseline and paging counters across all cold requests."""
-    measured = s.plan["id"] in LOOKUP_SERIES
+    measured = s.plan["id"] in MEASURED_SERIES
+    programming = s.plan["id"] == effort.ID
     threshold = s.plan["limits"]["step_minimum_free_vram_bytes_exclusive"]
     for index, case in enumerate(s.plan["cases"]):
         if s.plan["id"] == occupancy.ID:
@@ -91,20 +92,27 @@ def execute(s):
         record = dict(label=label, requested_context=s.expected_context, observed_context=None,
                       hardware=False, answer=None, over_cap_samples=0)
         if measured:
-            record.update(part=case["part"], target_input=case["target_input"],
-                          effort=case["effort"], position=case["position"],
+            record.update(part=case["part"], effort=case["effort"],
                           repeat_of=case.get("repeat_of"), prompt_sha256=case["prompt_sha256"],
                           output_allowance=case["request"]["options"]["num_predict"], input_verified=False)
+            if programming:
+                record.update(task=case["task"], family=case["family"], round=case["round"],
+                              comparison_verified=False)
+            else:
+                record.update(target_input=case["target_input"], position=case["position"])
             if s.plan["id"] == matched.ID:
                 record.update(sweep=case["sweep"], comparison_verified=False)
             offset = len(s.prior_cases)
             print(f'[{offset + index + 1}/{offset + len(s.plan["cases"])}] {label}', flush=True)
         s.active_case = record
         try:
-            response = s.chat(case["request"], label=label, expected=case["expected_visible"])
+            response = s.chat(case["request"], label=label, expected=None if programming else case["expected_visible"])
             record.update(response)
             record["hardware"] = bool(response["normal_stop"] and s.loaded and s.gpu_activity)
-            if measured:
+            if programming:
+                effort.assess(record, s.case_results)
+                record["hardware"] = bool(s.loaded and s.gpu_activity and record["observed_context"] == s.expected_context)
+            elif measured:
                 count = response["metrics"]["prompt_eval_count"]
                 record["input_verified"] = occupancy.input_verified(count, case["target_input"], s.expected_context)
                 if s.plan["id"] == matched.ID:
@@ -112,7 +120,7 @@ def execute(s):
                                                 and count + record["output_allowance"] + occupancy.RESERVE <= s.expected_context)
                 if not record["input_verified"]:
                     raise RuntimeError(f"Unverified prompt size: {label} reported {count}")
-            if not response["normal_stop"]:
+            if not programming and not response["normal_stop"]:
                 reason = response["metrics"]["done_reason"]
                 if reason == "length":
                     allowance = case["request"]["options"]["num_predict"]
@@ -121,7 +129,7 @@ def execute(s):
                 raise RuntimeError(f"Abnormal completion ({reason}): {label}")
             if not record["hardware"]:
                 raise RuntimeError(f"Missing resident context or GPU activity: {label}")
-            if not record["answer"]:
+            if not programming and not record["answer"]:
                 raise RuntimeError(f"Incorrect or incomplete answer: {label}")
         except BaseException as exc:
             record["error"] = type(exc).__name__ + ": " + str(exc)
@@ -143,8 +151,11 @@ def execute(s):
                 try:
                     if s.plan["id"] == matched.ID and record["passed"]:
                         matched.qualify(record, s.last_sample, s.deadline)
+                    if (programming and record["hardware"] and record["input_verified"] and record["headroom"]
+                            and s.case_release == "verified" and "error" not in record):
+                        matched.qualify(record, s.last_sample, s.deadline, record["metrics"]["prompt_eval_count"])
                 finally:
-                    if s.plan["id"] == matched.ID:
+                    if s.plan["id"] in (matched.ID, effort.ID):
                         record["passed"] = record["passed"] and record["comparison_verified"]
                     s.case_results.append(record)
                     s.store.write(label + "_result", record)

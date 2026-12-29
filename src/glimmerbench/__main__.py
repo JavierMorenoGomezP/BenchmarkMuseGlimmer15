@@ -6,6 +6,7 @@ from . import phase02p01_reuse as reuse, paging, display_review, profile, phase0
 from . import phase03p01_allocation as allocation, phase03p02_occupancy as occupancy
 from .phase01p01_first_load import ID, plan
 from . import phase03p04_matched_windows as matched
+from . import phase04p01_effort as effort
 from . import phase01p01a_post_reboot as repeat, phase03p03_windows as windows
 
 
@@ -16,25 +17,25 @@ def main(args=None):
     inventory = cmds.add_parser("preflight", aliases=[preflight.ID], help="read local metadata and write a private snapshot")
     inventory.add_argument("--wake-gpu", action="store_true", help="read suspended GPU sensors using its verified render node")
     cmds.add_parser("record-display-review", help="acknowledge the inspected iGPU startup event for this boot")
-    lookups = {module.ID: module for module in (occupancy, windows, matched)}
+    series = {module.ID: module for module in (occupancy, windows, matched, effort)}
     live = cmds.add_parser("run", help="explicitly start one bounded queue", allow_abbrev=False)
-    live.add_argument("part", choices=[ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID, *lookups])
+    live.add_argument("part", choices=[ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID, *series])
     live.add_argument("--sleep", action="store_true", help="request power-off after queue cleanup")
     preview = cmds.add_parser("preview", help="print a bounded plan offline", allow_abbrev=False)
-    preview.add_argument("part", choices=[guards.ID, ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID, *lookups])
+    preview.add_argument("part", choices=[guards.ID, ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID, *series])
     preview.add_argument("--sleep", action="store_true", help="preview the optional queue power-off")
     parents = {occupancy.ID: (occupancy.REVIEWED_STOP,), matched.ID: matched.RESUME_IDS}
     for command in (live, preview):
         command.add_argument("--resume", choices=[p for ids in parents.values() for p in ids], metavar="RUN_ID",
                              help="continue a reviewed stop using its phase-specific run ID")
-    review = cmds.add_parser("review", help="summarize a saved lookup queue offline")
-    review.add_argument("part", choices=list(lookups))
+    review = cmds.add_parser("review", help="summarize a saved benchmark queue offline")
+    review.add_argument("part", choices=list(series))
     args = cli.parse_args(args)
     if getattr(args, "resume", None) and args.resume not in parents.get(args.part, ()):
         cli.error("--resume requires the reviewed run ID for this experiment")
     if args.action == "review":
         try:
-            module = lookups[args.part]
+            module = series[args.part]
             return module.review(guards.ROOT.parent)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             print(f"Review incomplete: {exc}")
@@ -68,10 +69,12 @@ def main(args=None):
         return 2 if report["blockers"] else 0
     if args.action == "profile":
         result = profile()
+    elif args.part == effort.ID:
+        result = effort.plan(args.sleep)
     elif args.part == windows.ID:
         result = occupancy.preview(windows.plan(args.sleep))
     elif args.part in parents:
-        result = occupancy.preview(lookups[args.part].plan(args.sleep, args.resume))
+        result = occupancy.preview(series[args.part].plan(args.sleep, args.resume))
     elif args.part == allocation.ID:
         result = allocation.plan(args.sleep)
     elif args.part == reuse.ID:

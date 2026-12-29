@@ -204,6 +204,26 @@ Use the [GNOME wrapper](state.md#owner-commands) for temporary idle inhibition. 
 
 The remaining 19 cold requests are identical to the v3 suffix. Estimate 15–45 minutes with 7,200 s maximum, 180 s per call, 5 s cancellation, 45 s release and zero automatic retries. Stop and review on any failure. A pass still requires 30 correct, verified calls and 15 pairs. Account for the session breaks after cases 3 and 11. The original xhigh comparison stays incomplete.
 
+## 07 · Programming quality and reasoning
+
+`phase04p01_effort` asks which repairs a higher requested effort solves reproducibly after the adjacent lower effort fails. Use `programming-effort-v1`, `python-repairs-v1` and `typed-expressions-v1`. Revalidate the four matched-window attempts ending in `36cb9d16d44c49cf9b8a786a99c7b8a4`, all 30 passing cases, 15 pairs and earlier prerequisites. Preserve the two xhigh failures in the lookup record.
+
+| Family | First task | Second task |
+|---|---|---|
+| Cross-file consistency | Cursor ordering, ties and lookahead | Write and invert alternating rows with a rotating parity lane |
+| Boundary conditions | Signed half-open tile coverage | Detect wrap, duplicates and ambiguous sequence numbers |
+| API contracts | Conditional PATCH and effective version changes | Token bucket saturation, charges and fractional refill progress |
+
+One cold chat per task and effort per round. Rotate the first effort across tasks, then reverse all 24 calls in round two. Hold the model, runtime, placement, 16,384 context, batch and microbatch 512, temperature 0, seed 7900 and 5 s expiry fixed. Use identical prompt bytes per task. The two rounds measure repeatability at one seed. They are not independent samples of general coding ability.
+
+All levels get 8,192 tokens including reasoning because the earlier xhigh lookup exhausted 5,120. Inputs are short synthetic code fragments. Verify at most 7,680 evaluated input tokens and the same count across all eight observations per task. Keep a 512-token reserve. Verify both batch settings, observed context, prompt count and positive timing counters against the same runtime controls as 06d. This configuration differs from the proposed editor budget of 4,096.
+
+Require a JSON object with two Python expression edits and four typed regression predictions. The scorer parses at most 2,048 visible characters. It checks a small allowlist of integer and boolean operations, rejects arbitrary calls and evaluates only the allowed operations on fixed synthetic vectors against trusted reference functions. Each expression is limited to 256 ASCII characters and 160 syntax nodes. Never run model code or commands. Both repairs must pass every vector and all regression predictions must match including type. Retain the bounded submission privately for offline rescoring and discard reasoning text. Report the first failing input, expected result and actual result for each failed edit.
+
+An adjacent **gain** requires two wrong edits at the lower effort and two complete passes at the higher effort on the same task. A **regression** reverses these outcomes. Report ties, mixed repeats, regression-answer differences, missing observations and limited comparisons separately. Invalid format, tool calls and output exhaustion never establish an edit advantage. Report per-effort outcomes out of 12, median request time and paired time differences on tasks both levels always passed. If all 48 measurements verify, consider levels with 12/12 correct for the output test. If none qualify, review the failure examples and budgets first. These fixtures do not qualify an editor default.
+
+Estimate 45–100 minutes. Cap at 48 calls, 180 s each and 7,200 s overall, zero retries. Preserve 06d locks, independent watchdog, iGPU display checks, >3 GiB free VRAM, zero paging, configured 272 W cap, thermal limits, cooling, 5 s cancellation and verified release within 45 s. A terminal response at exactly 8,192 tokens counts as exhausted. Continue after a quality miss only with verified hardware, input, runtime controls, headroom and release. A premature length stop, stream error, monitor failure, resource stop, deadline or unverified control stops the queue. Preserve the run for review. A second invocation is blocked. The common opt-in power-off countdown runs once after finalization.
+
 ## Evidence and comparisons
 
 Use ignored `.local/runs/<experiment-id>/<unique-run-id>/` for the immutable start, per-case events, independent samples and terminal status. Put sanitized decisions and evidence IDs in the register/state. Persist elapsed load, first visible answer and total wall time. Report prompt tokens divided by prompt-eval seconds and generated tokens divided by eval seconds separately. If a counter includes cached inputs, subtract only a separately reported cached count for uncached PP. Unknown cache accounting makes this rate unknown. Report cold/warm status, allocated context, evaluated prompt count, generated count, visible count if exposed, budget, stop reason, output correctness and release status. A byte estimate is only an admission estimate. Verify actual prompt counts, including chat template and history. Reserve 512 tokens beyond input and output in sizing studies.
