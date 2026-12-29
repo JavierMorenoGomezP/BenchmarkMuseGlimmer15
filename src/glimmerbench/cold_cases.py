@@ -4,8 +4,10 @@ import time
 from . import desktop, paging, profile, phase03p02_occupancy as occupancy
 from . import phase00p02_live_guards as guard, phase03p03_windows as windows
 from . import phase03p04_matched_windows as matched, phase04p01_effort as effort
+from . import phase04p01a_harder_repairs as harder, phase04p02_output as output
 
-MEASURED_SERIES = (occupancy.ID, windows.ID, matched.ID, effort.ID)
+PROGRAMMING = {module.ID: module for module in (effort, harder, output)}
+MEASURED_SERIES = (occupancy.ID, windows.ID, matched.ID, *PROGRAMMING)
 
 
 def check_display(s, label):
@@ -70,7 +72,7 @@ def observe(record, obs):
 def execute(s):
     """Keep the original baseline and paging counters across all cold requests."""
     measured = s.plan["id"] in MEASURED_SERIES
-    programming = s.plan["id"] == effort.ID
+    programming = PROGRAMMING.get(s.plan["id"])
     threshold = s.plan["limits"]["step_minimum_free_vram_bytes_exclusive"]
     for index, case in enumerate(s.plan["cases"]):
         if s.plan["id"] == occupancy.ID:
@@ -110,7 +112,7 @@ def execute(s):
             record.update(response)
             record["hardware"] = bool(response["normal_stop"] and s.loaded and s.gpu_activity)
             if programming:
-                effort.assess(record, s.case_results)
+                programming.assess(record, s.case_results)
                 record["hardware"] = bool(s.loaded and s.gpu_activity and record["observed_context"] == s.expected_context)
             elif measured:
                 count = response["metrics"]["prompt_eval_count"]
@@ -155,7 +157,7 @@ def execute(s):
                             and s.case_release == "verified" and "error" not in record):
                         matched.qualify(record, s.last_sample, s.deadline, record["metrics"]["prompt_eval_count"])
                 finally:
-                    if s.plan["id"] in (matched.ID, effort.ID):
+                    if s.plan["id"] in (matched.ID, *PROGRAMMING):
                         record["passed"] = record["passed"] and record["comparison_verified"]
                     s.case_results.append(record)
                     s.store.write(label + "_result", record)

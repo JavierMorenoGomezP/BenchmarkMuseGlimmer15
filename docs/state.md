@@ -1,10 +1,50 @@
 # Session handoff · 2026-12-29
 
-**Next action** — After a fresh preflight with `"blockers": []`, use the [owner commands](#owner-commands) for one `phase04p01_effort` queue. Keep all earlier evidence directories.
+**Next action** — Preview [order 08](protocol.md#08--output-allowance), then check fresh preflight before starting the [owner commands](#owner-commands). No 08 inference has been sent.
+
+## 08 · Output allowance ready
+
+One queue compares 4,096, 8,192, 12,288 and 16,384 output tokens on the same eight high-effort repairs at 32K, 64K and 128K context. All 96 chats start cold. The inputs remain short and identical across conditions. Earlier high-effort answers used up to 9,845 tokens. Whether a smaller allowance changes generation or accuracy remains open.
+
+Allow 135–270 minutes with a 450-minute hard limit. The terminal table groups results by window and output allowance. Check the 16,384 controls and the smallest passing limit for each window before considering a shared allowance for holdout. A failed control prevents a shared recommendation.
+
+All 211 offline tests passed, including 10 focused checks for 08. Both previews, the pinned history through 07a and the earlier programming reviews verified locally. Simulation covered 96 calls, output limits, control failure, incomplete comparisons, a single opt-in countdown, evidence changes and resource stops. Fresh machine admission is pending.
+
+## 07a · Harder programming results
+
+Owner run `c2c83375c40a4c1e9f76bd1c005f9e26` completed all 32 cold calls with verified controls and release. Offline rescoring confirmed 23/32 fully correct answers. Nine quality misses account for `passed=false`. The 32K window, 16,384 output allowance including reasoning, batch and microbatch 512, temperature 0 and seed 7900 were fixed. Prompt counts ranged from 557 to 868 and matched across efforts on each task.
+
+| Effort | Correct | Median request | Median generation tok/s | Peak generated tokens | Misses |
+|---|---:|---:|---:|---:|---|
+| Low | 5/8 | 14.92 s | 98.53 | 1,927 | One format, two predictions |
+| Medium | 3/8 | 22.11 s | 99.11 | 3,033 | One format, two wrong edits, two prediction-only misses |
+| High | 8/8 | 66.00 s | 91.01 | 9,845 | None |
+| Xhigh | 7/8 | 106.59 s | 88.17 | 16,384 | One exhausted output budget |
+
+High alone completed the timeout migration correctly. Low and medium supplied status expressions of 315 and 281 characters, exceeding the 256-character limit. Xhigh exhausted the full budget in 193.32 s without a visible answer. High and xhigh solved both optimization problems. Low's job scheduling repair passed the behavior checks but predicted one optimal plan where two tied. Medium made incorrect edits on scheduling and pagination. All efforts passed both event-order tasks and the transfer. No adjacent pair met the strict family gain rule of two wrong edits versus two passes. On the seven common passes, xhigh took a median 25.92 s longer than high. Each effort had one attempt per task at one seed. These results qualify high for further study on this workload.
+
+The watchdog recorded 3,699 samples spanning 61 min 39 s. Requests totaled 29 min 40 s. Minimum free dedicated VRAM was 5.128 GiB. Junction, edge and memory peaked at 80, 63 and 80 °C. Power peaked at 340 W with 480 samples above the unchanged configured 272 W cap. Two service major faults, zero observed host or service swap traffic and no change in monitored journal fault counts.
+
+## 07 · Programming results
+
+Owner run `ad6eba8e21bd49bf88b54ef387791979` completed all 48 cold calls with verified controls and release. Offline rescoring confirmed 46/48 correct (95.8%). The two incomplete answers explain `passed=false` alongside `comparison_verified=true`. No returned repair failed a behavior check. All 46 finished responses also predicted the four regression results correctly.
+
+| Requested effort | Correct | Median request time | Median generation tok/s | Maximum generated tokens |
+|---|---:|---:|---:|---:|
+| Low | 12/12 | 8.65 s | 106.36 | 1,148 |
+| Medium | 12/12 | 14.32 s | 103.98 | 3,022 |
+| High | 12/12 | 32.36 s | 97.36 | 3,810 |
+| Xhigh | 10/12 | 34.78 s | 94.19 | 8,192 |
+
+Each task used the same 428–512 evaluated input tokens across efforts, a 16K context, 8,192 output tokens including reasoning, batch and microbatch 512, temperature 0 and seed 7900. Time medians include every attempt and loading. Prompt speed medians were 827–829 tok/s. Separate visible and cached counts were unavailable. Reversing the schedule produced identical visible submissions and generated counts per task and effort. The two rounds test repeatability on six tasks at one seed.
+
+Low finished first in all 12 matched groups. No adjacent pair showed a repeatable edit gain or regression. On the rotating parity lane task (`stripe`), low, medium and high used 1,148, 3,022 and 3,731 tokens respectively in both rounds. Xhigh reached 8,192 tokens in 90.77 s each time without a visible answer. Its repair quality on this task is unknown. Low is the fastest candidate for these short expression repairs. Larger, multi-file programming work remains unqualified.
+
+The watchdog recorded 3,757 samples over 62 min 37 s. The requests themselves totaled 20 min 42 s. Minimum free dedicated VRAM was 5.217 GiB. Junction, edge and memory peaked at 77, 61 and 78 °C. Power peaked at 340 W with 361 readings above the unchanged configured 272 W cap. Seven service major faults, no observed host or service swap traffic, no new monitored journal faults and no display wait were recorded.
 
 ## FIX-20261229-07 · Programming quality and reasoning
 
-[Order 07](protocol.md#07--programming-quality-and-reasoning) is ready offline. Six synthetic Python repair tasks run twice at low, medium, high and xhigh. Each effort receives 8,192 output tokens. The analysis separates repeatable gains and regressions from inconsistent performance, wrong regression predictions, invalid answers and exhausted output. A successful comparison can include quality failures. The live result and any programming recommendation remain open.
+[Order 07](protocol.md#07--programming-quality-and-reasoning) was qualified offline. Six synthetic Python repair tasks run twice at low, medium, high and xhigh. Each effort receives 8,192 output tokens. The analysis separates repeatable gains and regressions from inconsistent performance, wrong regression predictions, invalid answers and exhausted output. A successful comparison can include quality failures. The subsequent live result is recorded above.
 
 All 187 offline tests passed, including 17 focused tests. Both previews and the pinned predecessor chain verified locally. Simulated calls covered perfect results, adjacent gains and losses, quality misses, output exhaustion, monitoring and release errors, one optional countdown and offline rescoring. No live programming calls were sent.
 
@@ -276,7 +316,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Review the completed series and preview the 48 programming calls offline. Neither sends a chat or requests power-off.
+Review the completed series and preview the 96-call output allowance plan offline. Neither sends a chat or requests power-off.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -287,8 +327,10 @@ python3 -m unittest discover -s tests -v
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
 python3 -m glimmerbench review phase03p04_matched_windows
-python3 -m glimmerbench preview phase04p01_effort
-python3 -m glimmerbench preview phase04p01_effort --sleep
+python3 -m glimmerbench review phase04p01_effort
+python3 -m glimmerbench review phase04p01a_harder_repairs
+python3 -m glimmerbench preview phase04p02_output
+python3 -m glimmerbench preview phase04p02_output --sleep
 ```
 
 Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
@@ -304,18 +346,18 @@ done
 python3 -m glimmerbench preflight --wake-gpu
 ```
 
-### Run once after a clean preflight
+### Bounded run for order 08
 
-Choose one command. Allow 45–100 minutes, at most two hours before the optional countdown. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
+After a clean preflight choose one of the two commands below. The evidence guard blocks duplicate runs. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p01_effort
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p02_output
 ```
 
 Alternatively, request normal power-off after terminal handling and one visible 120-second countdown. This includes failure or pause after queue start.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p01_effort --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p02_output --sleep
 ```
 
 Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels shutdown.
@@ -325,10 +367,10 @@ Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown c
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench review phase04p01_effort
+python3 -m glimmerbench review phase04p02_output
 ```
 
-Check `status`, `comparison_verified` and `result.verified` first. A completed comparison has 48 verified measurements. The run exits 2 and reports `passed=false` if any answer misses, even if all measurements verified. Offline review returns 0 for a complete verified dataset and 2 for incomplete or inconsistent evidence. Inspect `adjacent`, the printed counterexamples, `by_effort` and `perfect_efforts`. Preserve the directory under `.local/runs/phase04p01_effort/<run-id>/`. Review any interruption before planning further work.
+The closing table shows verified calls, correct answers among those calls, median request seconds and median generation rates. The full machine-readable record remains in `result.json`. Check `status`, `comparison_verified` and `result.verified` there. A completed comparison has 96 verified measurements. The run exits 2 and reports `passed=false` if any answer misses, even if all measurements verified. Offline review returns 0 for a complete verified dataset and 2 for incomplete or inconsistent evidence. Inspect `result.by_context`, its per-allowance outcomes, the printed counterexamples and `result.smallest_common_output`. Preserve the directory under `.local/runs/phase04p02_output/<run-id>/`. Review any interruption before planning further work.
 
 ## Earlier cold attempts
 

@@ -208,7 +208,8 @@ def fixture_monitor(pipe, parent):
         time.sleep(0.55)
 
 
-def fixture_request(pipe, parent, body):
+def fixture_request(pipe, parent, body, *, socket_timeout):
+    assert socket_timeout == 180
     g.child_guard(parent)
     pipe.send(("port",12345))
     if pipe.recv() != "start":

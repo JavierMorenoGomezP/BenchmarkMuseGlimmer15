@@ -224,6 +224,43 @@ An adjacent **gain** requires two wrong edits at the lower effort and two comple
 
 Estimate 45–100 minutes. Cap at 48 calls, 180 s each and 7,200 s overall, zero retries. Preserve 06d locks, independent watchdog, iGPU display checks, >3 GiB free VRAM, zero paging, configured 272 W cap, thermal limits, cooling, 5 s cancellation and verified release within 45 s. A terminal response at exactly 8,192 tokens counts as exhausted. Continue after a quality miss only with verified hardware, input, runtime controls, headroom and release. A premature length stop, stream error, monitor failure, resource stop, deadline or unverified control stops the queue. Preserve the run for review. A second invocation is blocked. The common opt-in power-off countdown runs once after finalization.
 
+## 07a · Harder programming repairs
+
+`phase04p01a_harder_repairs` asks whether a higher requested effort can solve both distinct tasks in a family that the adjacent lower effort fails to repair. Use `harder-repairs-32k-v1`, `paired-repairs-v1` and `typed-transitions-v1`. Recheck the earlier chain, the exact 07 evidence directory `ad6eba8e21bd49bf88b54ef387791979` and all 48 verified measurements including both xhigh length limits.
+
+| Family | First task | Second task |
+|---|---|---|
+| API migration | Reconcile seconds and milliseconds, defaults, conflicts and versioned writes | Translate mixed pagination conventions and return compatible continuation data |
+| Event order | Resolve wrapped sequence numbers, epochs, deletion and writer ties | Apply snapshots, drain a reorder buffer and identify missing data |
+| Reservations | Replace or expire a lease under a version and capacity constraint | Transfer inventory atomically under stale revisions, retries and key conflicts |
+| Optimization | Schedule jobs with time, budget and switching costs | Partition shipments with capacity constraints, penalties and a single coupon |
+
+Each effort gets the same eight prompts, once each. Run the first task from each family before the second tasks. Rotate low, medium, high and xhigh across families and reverse the within-family order on the second task. Use fresh cold chats, pinned model and automatic placement, 32,768 context, 16,384 output including reasoning, 512 reserve, batch and microbatch 512, seed 7900, temperature 0 and 5 s expiry. Require identical positive evaluated counts per task across efforts, at most 15,872. Verify both runtime contexts, batch settings, prompt count and timing evidence as in 07. The larger allowance gives xhigh more room after the 07 length limits. Different prompts and settings prevent attributing changes since 07 to the allowance alone.
+
+Require four to six typed Python expressions and two exact output arrays. Use the 07 restricted interpreter and size limits. Score the complete state transition against independent reference behavior on the two examples and held-out inputs. Fixture generation uses fixed domains and seeds 7900–7902 and 7904–7906. For optimization, the model fills transitions in a supplied memoized solver. Compare its best value, secondary minimum count and exact number of optimal plans with exhaustive enumeration of small instances. Also check the merge expressions independently on ties and unequal candidates. Save bounded submissions, scorer and prompt hashes and failing examples for offline review. Never execute submitted code directly.
+
+Report the eight outcomes per effort, elapsed medians, paired differences on common passes and each task's outcomes. A family gain requires two higher passes and two lower wrong edits. Reverse for a regression. Separate split results, prediction-only misses, budget or format limits and missing observations. Only shortlist 8/8 efforts after 32 verified measurements. If no effort qualifies, inspect failure cases before designing 08. This measures bounded repair behavior on these fixtures. Keep the final holdout independent.
+
+Estimate 45–110 minutes. Limit 32 calls to 300 s each including load, 9,000 s overall and zero retries. The longer per-call limit accommodates the doubled output budget given the prior 90.77 s xhigh length stops. Retain all 07 admission, locks, independent monitoring, iGPU display, >3 GiB free VRAM, zero paging, configured 272 W cap, thermal and cooling checks. Reserve 5 s for cancellation and 45 s for verified release per call. Continue after a quality miss or terminal exhaustion at exactly 16,384 only if all controls and release verify. A premature length stop, failed control, resource stop, interrupted stream, timeout or failed release ends the queue. Preserve the directory and review before any further attempt. Duplicate invocation is blocked. The common optional power-off countdown follows finalization once.
+
+## 08 · Output allowance
+
+`phase04p02_output` asks which tested token allowance preserves all eight repairs at high effort in each allocated window and across the three windows. Use `matched-output-v1` with the original `paired-repairs-v1` prompts and `typed-transitions-v1` scorer. Revalidate the earlier chain and the exact 07a directory `c2c83375c40a4c1e9f76bd1c005f9e26`. Require 32 verified measurements and 8/8 for high. Preserve the other efforts’ misses.
+
+| Allocated context | Output tokens including reasoning | Cold requests |
+|---|---|---:|
+| 32,768 | 4,096 / 8,192 / 12,288 / 16,384 | 32 |
+| 65,536 | 4,096 / 8,192 / 12,288 / 16,384 | 32 |
+| 131,072 | 4,096 / 8,192 / 12,288 / 16,384 | 32 |
+
+Keep the pinned model, automatic placement, high effort, temperature 0, seed 7900, batch and microbatch 512 and 5 s expiry. Use the same short inputs to isolate the effect of allocated context and output allowance. Require the exact 07a evaluated counts, including template, for each task. Timeout uses 635, replica 593, lease 637, itinerary 868, paging 582, watermark 557, transfer 630 and packing 790. Reserve 512 tokens beyond input and output. In four sweeps rotate the allowance by task and sweep index, giving each allowance two tasks per sweep. Run each task and allowance at all three windows consecutively, rotating the starting window and reversing the sequence on alternate sweeps. Verify observed context, GPU activity, runtime controls and rates for each call.
+
+Apply the same typed scoring and independent checks as 07a. A terminal response at the case allowance counts as exhausted, even if it includes visible text. A premature length stop or excess generation invalidates the measurement and stops the queue. Continue after a quality miss only with verified hardware, input, runtime controls, headroom and release. Record per-task outcomes, per-condition medians and paired request-time deltas against the 16,384 control on common passes. Negative deltas mean faster than control. Keep the aggregate all-answers flag separate from comparison completion.
+
+Only choose a limit after all 96 measurements verify. Require a fresh 8/8 control at 16,384 in each window before choosing that window's smallest passing allowance. For one shared setting take the smallest allowance that actually passed 8/8 in every window. A failed control prevents a shared recommendation and requires review. This study tests short repairs at one seed. Confirm a candidate on unseen work before recommending it for the editor.
+
+Estimate 135–270 minutes with a 27,000 s queue deadline, 300 s per call and zero retries. Keep the shared locks, independent watchdog, active iGPU display, monitored cooling, >3 GiB free VRAM, zero paging, configured 272 W cap, thermal and fault stops from 07a. Reserve 5 s to cancel and 45 s for verified release. Stop on any failed gate. Preserve the run for review after interruption. Duplicate runs are blocked. The common opt-in power-off countdown happens once after cleanup and finalization.
+
 ## Evidence and comparisons
 
 Use ignored `.local/runs/<experiment-id>/<unique-run-id>/` for the immutable start, per-case events, independent samples and terminal status. Put sanitized decisions and evidence IDs in the register/state. Persist elapsed load, first visible answer and total wall time. Report prompt tokens divided by prompt-eval seconds and generated tokens divided by eval seconds separately. If a counter includes cached inputs, subtract only a separately reported cached count for uncached PP. Unknown cache accounting makes this rate unknown. Report cold/warm status, allocated context, evaluated prompt count, generated count, visible count if exposed, budget, stop reason, output correctness and release status. A byte estimate is only an admission estimate. Verify actual prompt counts, including chat template and history. Reserve 512 tokens beyond input and output in sizing studies.

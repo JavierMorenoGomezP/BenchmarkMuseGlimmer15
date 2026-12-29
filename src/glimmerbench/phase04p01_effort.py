@@ -6,6 +6,7 @@ import json
 from statistics import median
 
 from . import desktop, policy, programming
+from .reporting import programming_report
 from . import phase01p01_first_load as first, phase03p02_occupancy as occupancy
 from . import phase03p03_windows as windows, phase03p04_matched_windows as matched
 
@@ -138,16 +139,19 @@ def summary(records):
 
 
 def review(runs):
-    root = runs / ID
+    return review_programming(runs, plan(), scorer_source(), assess, summary)
+
+
+def review_programming(runs, current, source, assess_case, summarize, emit=print):
+    root = runs / current["id"]
     paths = list(root.glob("*"))
     if len(paths) != 1:
         raise ValueError(f"Expected one programming run under {root}")
     path, = paths
     start = json.loads((path / "start.json").read_text())
-    current = plan()
     saved = start["plan"]
     if (any(saved[key] != value for key, value in current.items() if key not in ("mode", "live_enabled", "shutdown"))
-            or start["scorer_sha256"] != fingerprint(scorer_source())
+            or start["scorer_sha256"] != fingerprint(source)
             or start["prompt_sha256"] != fingerprint(json.dumps(current["cases"], sort_keys=True))):
         raise ValueError("Unexpected programming plan, fixtures or scorer")
     windows.check_service(start["inventory"])
@@ -155,12 +159,13 @@ def review(runs):
     rows = data["cases"]
     if not (path / "samples.jsonl").stat().st_size or len(rows) > current["max_requests"]:
         raise ValueError("Invalid programming history")
-    print(path)
-    print("case outcome prompt generated load_s visible_s total_s prompt_tok/s gen_tok/s min_free_GiB release")
+    emit(path)
+    emit("case outcome prompt generated load_s visible_s total_s prompt_tok/s gen_tok/s min_free_GiB release")
     for i, (spec, case) in enumerate(zip(current["cases"], rows)):
         label = spec["label"]
+        context = spec["request"]["options"]["num_ctx"]
         if (case != json.loads((path / (label + "_result.json")).read_text())
-                or any(case[k] != spec[k] for k in ("label", "task", "effort", "round", "prompt_sha256", "repeat_of"))):
+                or any(case[k] != spec[k] for k in ("label", "task", "family", "effort", "round", "prompt_sha256", "repeat_of"))):
             raise ValueError(f"Inconsistent programming case: {label}")
         metrics = case.get("metrics", {})
         free = case.get("min_free_vram_bytes")
@@ -168,14 +173,14 @@ def review(runs):
             dispatch = json.loads((path / (label + "_dispatch.json")).read_text())
             response = json.loads((path / (label + "_response.json")).read_text())
             scored = dict(case)
-            assess(scored, rows[:i])
+            assess_case(scored, rows[:i])
             if (any(case[k] != response[k] for k in ("label", "submission", "tool_calls", "metrics", "quality",
                     "answer", "input_verified", "hardware", "output_allowance", "dispatch_monotonic", "normal_stop",
                     "load_seconds", "first_visible_seconds", "request_seconds", "observed_context"))
                     or dispatch["label"] != label or dispatch["monotonic"] != case["dispatch_monotonic"]
                     or dispatch["prompt_sha256"] != spec["prompt_sha256"] or dispatch["max_requests"] != 1
-                    or dispatch["requested_context"] != CONTEXT or case["requested_context"] != CONTEXT
-                    or case["observed_context"] != CONTEXT or case["output_allowance"] != OUTPUT
+                    or dispatch["requested_context"] != context or case["requested_context"] != context
+                    or case["observed_context"] != context or case["output_allowance"] != spec["request"]["options"]["num_predict"]
                     or case["quality"] != scored["quality"] or case["answer"] is not scored["answer"]
                     or case["passed"] is not scored["answer"] or not case["input_verified"] or not case["hardware"]
                     or not desktop.finite(free) or free <= policy.ADVANCE_FREE_VRAM_BYTES or not case["headroom"]
@@ -184,20 +189,24 @@ def review(runs):
                 raise ValueError(f"Unverified programming result: {label}")
         elif i < len(rows) - 1 or case["passed"]:
             raise ValueError("Unverified call before continued execution")
-        print(label, case.get("quality", {}).get("outcome", "unmeasured"),
+        emit(label, case.get("quality", {}).get("outcome", "unmeasured"),
               metrics.get("prompt_eval_count"), metrics.get("eval_count"), case.get("load_seconds"),
               case.get("first_visible_seconds"), case.get("request_seconds"),
               metrics.get("prompt_reported_tps"), metrics.get("generation_reported_tps"),
               round(free / desktop.GIB, 3) if free is not None else None, case["release"])
         if case["comparison_verified"] and case["quality"].get("counterexamples"):
-            print("  counterexamples", json.dumps(scored["quality"]["counterexamples"]))
+            emit("  counterexamples", json.dumps(scored["quality"]["counterexamples"]))
     complete = len(rows) == current["max_requests"] and all(c["comparison_verified"] for c in rows)
-    if (data["result"] != summary(rows) or data["comparison_verified"] is not complete
+    if (data["result"] != summarize(rows) or data["comparison_verified"] is not complete
             or data["passed"] is not (complete and all(c["answer"] for c in rows) and data["status"] == "completed")
             or (data["status"] == "completed" and (not complete or data["release"] != "verified"
                 or data["error"] or data["cleanup_error"] or not data["hardware"] or not data["headroom"]
                 or not data["input_verified"] or data["answer"] is not all(c["answer"] for c in rows)
                 or {p.name for p in path.glob("*_dispatch.json")} != {c["label"] + "_dispatch.json" for c in rows}))):
         raise ValueError("Inconsistent programming summary")
-    print(json.dumps({k: v for k, v in data.items() if k != "cases"}, indent=2))
+    for pair, groups in data["result"].get("adjacent", {}).items():
+        for outcome in ("gains", "regressions"):
+            if groups[outcome]:
+                emit(pair.replace("_", " "), outcome, ", ".join(groups[outcome]))
+    emit(programming_report(current, data, path))
     return 0 if complete and data["status"] == "completed" else 2

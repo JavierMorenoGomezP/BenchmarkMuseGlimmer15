@@ -16,8 +16,8 @@ from . import phase01p01_first_load as first
 from . import phase01p01a_post_reboot as repeat
 from . import phase03p01_allocation as allocation, phase03p03_windows as windows
 from . import cold_cases, phase03p02_occupancy as occupancy, phase03p04_matched_windows as matched
-from . import phase04p01_effort as effort
 from .queue import run_queue
+from .reporting import programming_report
 from . import paging, policy, phase02p01_reuse as reuse
 
 COLD_SERIES = (allocation.ID, *cold_cases.MEASURED_SERIES)
@@ -85,7 +85,7 @@ def read_answer(response, started, expected="12", *, max_input=512, max_output=f
     return result
 
 
-def request(pipe, parent, body, expected="12", max_input=512):
+def request(pipe, parent, body, expected="12", max_input=512, *, socket_timeout=180):
     guard.child_guard(parent)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -93,7 +93,7 @@ def request(pipe, parent, body, expected="12", max_input=512):
         if pipe.recv() != "start":
             return
         started = time.monotonic()
-        sock.settimeout(180)
+        sock.settimeout(socket_timeout)
         sock.connect(("127.0.0.1", 11434))
         conn = http.client.HTTPConnection("127.0.0.1", 11434)
         conn.sock = sock
@@ -214,8 +214,8 @@ class Supervisor:
                                      Path("/proc/sys/kernel/random/boot_id").read_text().strip())
         if self.plan["id"] in (paging.IGPU_IDLE, paging.IGPU_LOAD, reuse.ID, *COLD_SERIES):
             self.plan["enabled_outputs"] = paging.display_outputs()
-        if self.plan["id"] == effort.ID:
-            self.plan["reviewed_input"] = effort.prerequisite(self.store.root.parent)
+        if self.plan["id"] in cold_cases.PROGRAMMING:
+            self.plan["reviewed_input"] = cold_cases.PROGRAMMING[self.plan["id"]].prerequisite(self.store.root.parent)
         elif self.plan["id"] == matched.ID:
             self.plan["reviewed_input"] = matched.prerequisite(self.store.root.parent)
         elif self.plan["id"] == windows.ID:
@@ -248,7 +248,7 @@ class Supervisor:
             raise RuntimeError(", ".join(self.inventory["blockers"]))
         if self.inventory["previous_kernel"] is None:
             raise RuntimeError("Prior kernel journal unavailable for review")
-        if self.plan["id"] in (windows.ID, matched.ID, effort.ID):
+        if self.plan["id"] in (windows.ID, matched.ID, *cold_cases.PROGRAMMING):
             windows.check_service(self.inventory)
         self.kernel = self.inventory["current_kernel"]
         self.reader, sender = self.ctx.Pipe(duplex=False)
@@ -323,8 +323,8 @@ class Supervisor:
             scorer += inspect.getsource(occupancy.input_verified)
             if self.plan["id"] == matched.ID:
                 scorer += inspect.getsource(matched.controlled) + inspect.getsource(matched.parse_journal)
-            elif self.plan["id"] == effort.ID:
-                scorer = effort.scorer_source()
+            elif self.plan["id"] in cold_cases.PROGRAMMING:
+                scorer = cold_cases.PROGRAMMING[self.plan["id"]].scorer_source()
         self.store.start(dict(ollama_cgroup=getattr(self,"initial_cgroup",None), plan=self.plan, inventory=self.inventory, baseline=self.base, admission_samples=self.baseline_samples,
                               boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                               prompt_sha256=prompt_hash, scorer_sha256=fingerprint(scorer)))
@@ -416,7 +416,8 @@ class Supervisor:
             worker_args += (expected,)
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             worker_args += (self.plan["max_evaluated_input"],)
-        self.worker = self.ctx.Process(target=request, args=worker_args)
+        self.worker = self.ctx.Process(target=request, args=worker_args,
+                                       kwargs={"socket_timeout": self.plan["chat_seconds"]})
         self.worker.start()
         child.close()
         if not self.channel.poll(min(2, max(0, end - time.monotonic()))):
@@ -435,7 +436,7 @@ class Supervisor:
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
                             repeat_of=self.active_case["repeat_of"], requested_context=self.expected_context)
-        if self.plan["id"] in (matched.ID, effort.ID):
+        if self.plan["id"] in (matched.ID, *cold_cases.PROGRAMMING):
             self.active_case["dispatch_monotonic"] = dispatch["monotonic"]
         self.store.write(f"{label}_dispatch" if label else "dispatch", dispatch)
         if time.monotonic() >= end:
@@ -521,7 +522,7 @@ class Supervisor:
             # when actually counting worker-free time below.
             if (self.plan["id"] in cold_cases.MEASURED_SERIES and self.active_case
                     and (self.active_case.get("normal_stop") or
-                         (self.plan["id"] == effort.ID and self.active_case.get("hardware")))
+                         (self.plan["id"] in cold_cases.PROGRAMMING and self.active_case.get("hardware")))
                     and self.resident_worker
                     and not self.expired and not obs["resident"] and obs["worker_count"] == 1
                     and obs.get("worker_identity") and obs["worker_identity"] != self.resident_worker
@@ -557,8 +558,8 @@ class Supervisor:
                 if self.plan["id"] == matched.ID:
                     self.result = matched.summary(self.prior_cases + self.case_results, self.plan["efforts"])
                     summary["comparison_verified"] = complete and all(c["comparison_verified"] for c in self.case_results)
-                elif self.plan["id"] == effort.ID:
-                    self.result = effort.summary(self.case_results)
+                elif self.plan["id"] in cold_cases.PROGRAMMING:
+                    self.result = cold_cases.PROGRAMMING[self.plan["id"]].summary(self.case_results)
                     summary["comparison_verified"] = complete and self.result["verified"] == self.plan["max_requests"]
                 elif self.plan["id"] == windows.ID:
                     self.result = windows.summary(self.case_results)
@@ -595,13 +596,16 @@ class Supervisor:
         self.passed = hardware and answer and release == "verified" and status == "completed"
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             self.passed = self.passed and summary["input_verified"] and summary["headroom"]
-        if self.plan["id"] in (matched.ID, effort.ID):
+        if self.plan["id"] in (matched.ID, *cold_cases.PROGRAMMING):
             self.passed = self.passed and summary["comparison_verified"]
         summary.update(hardware=hardware, result=self.result, passed=self.passed)
         if self.plan["id"] in PAGING_MONITORED:
             summary["paging_delta_at_stop"] = getattr(self, "paging_at_stop", None)
             summary["paging_delta_at_last_sample"] = getattr(self, "paging_delta", None)
         self.store.write("result", summary)
+        if self.plan["id"] in cold_cases.PROGRAMMING:
+            print(programming_report(self.plan, summary, self.store.path), flush=True)
+            return
         terminal = summary
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             terminal = {k: v for k, v in summary.items() if k not in ("cases", "matched_efforts")}
@@ -615,8 +619,8 @@ def run(sleep=False, part=first.ID, *, resume=None):
     if part == occupancy.ID:
         s.plan = occupancy.plan(sleep, resume)
         s.store = guard.Evidence(guard.ROOT.parent / part)
-    elif part == effort.ID:
-        s.plan = effort.plan(sleep)
+    elif part in cold_cases.PROGRAMMING:
+        s.plan = cold_cases.PROGRAMMING[part].plan(sleep)
         s.store = guard.Evidence(guard.ROOT.parent / part)
     elif part in (windows.ID, matched.ID):
         s.plan = matched.plan(sleep, resume) if part == matched.ID else windows.plan(sleep)

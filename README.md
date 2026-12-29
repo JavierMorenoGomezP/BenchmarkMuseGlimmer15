@@ -12,21 +12,27 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase04p01_effort
-python3 -m glimmerbench preview phase04p01_effort --sleep
+python3 -m glimmerbench preview phase04p02_output
+python3 -m glimmerbench preview phase04p02_output --sleep
 # Review requires the saved local evidence.
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
 python3 -m glimmerbench review phase03p04_matched_windows
+python3 -m glimmerbench review phase04p01_effort
+python3 -m glimmerbench review phase04p01a_harder_repairs
 ```
 
 ## Latest result
+
+The [harder programming comparison](docs/state.md#07a--harder-programming-results) verified all 32 cold calls and release. High alone passed 8/8 at 32K context with 16,384 output tokens. Low passed 5/8, medium 3/8 and xhigh 7/8. The [next comparison](docs/state.md#owner-commands) is ready for 96 cold calls. It varies the output limit at high effort across 32K, 64K and 128K windows. Programming runs and reviews now end with a table. Full details remain in each run’s private `result.json`.
+
+The [programming comparison](docs/state.md#07--programming-results) verified 48 cold calls. Low, medium and high each passed all 12 attempts on six Python repairs. Low finished fastest in every matched group. Xhigh passed 10/12 and twice reached 8,192 tokens without answering the rotating parity lane task.
 
 All 36 planned lookup cases passed across six attempts, including three cold repeats. At low effort the model retrieved values at the start, middle and end of 20,482 input tokens in a 32K window. Across 15 matched prompts the 32K window used about 58 MiB more dedicated VRAM than 16K. All four requested efforts answered the matched lookups correctly. Low was fastest in each comparison.
 
 The [large-window run](docs/state.md#06c--large-window-results) passed 6/6, including a 65,534-token middle lookup at 128K. For the matched 20,482-token input, 64K through 128K took 26.18–26.27 s. The runtime changed its batch size between the smaller and larger windows.
 
-The [matched comparison](docs/state.md#06d--matched-window-results) passed 30/30 at low, medium and high. With the same 10,241-token prompt and verified 512 batch and microbatch, median generation rates changed by less than 0.3% from 16K to 128K at each effort. Low returned the answer fastest. Two 16K xhigh attempts exhausted their output limits before answering. The [next test](docs/protocol.md#07--programming-quality-and-reasoning) compares all four efforts on six paired Python repairs, twice each. See the [owner commands](docs/state.md#owner-commands) for preflight, run and review.
+The [matched comparison](docs/state.md#06d--matched-window-results) passed 30/30 at low, medium and high. With the same 10,241-token prompt and verified 512 batch and microbatch, median generation rates changed by less than 0.3% from 16K to 128K at each effort. Low returned the answer fastest. Two 16K xhigh attempts exhausted their output limits before answering.
 
 LocalAIProg is the separate editor named in the [project brief](docs/first-session.md). Its proposed Glimmer settings are recorded in [the reference index](REFERENCES.md). It shares the GPU with the benchmark. See [sharing client locks](docs/protocol.md#sharing-client-locks) for separate Linux accounts.
 
