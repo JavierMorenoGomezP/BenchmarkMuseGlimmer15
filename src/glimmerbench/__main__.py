@@ -23,14 +23,15 @@ def main(args=None):
     preview = cmds.add_parser("preview", help="print a bounded plan offline", allow_abbrev=False)
     preview.add_argument("part", choices=[guards.ID, ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID, *lookups])
     preview.add_argument("--sleep", action="store_true", help="preview the optional queue power-off")
+    parents = {occupancy.ID: (occupancy.REVIEWED_STOP,), matched.ID: matched.RESUME_IDS}
     for command in (live, preview):
-        command.add_argument("--resume", choices=[occupancy.REVIEWED_STOP], metavar="RUN_ID",
-                             help=f"resume the reviewed occupancy stop from case {occupancy.CARRIED + 1}")
+        command.add_argument("--resume", choices=[p for ids in parents.values() for p in ids], metavar="RUN_ID",
+                             help="continue a reviewed stop using its phase-specific run ID")
     review = cmds.add_parser("review", help="summarize a saved lookup queue offline")
     review.add_argument("part", choices=list(lookups))
     args = cli.parse_args(args)
-    if getattr(args, "resume", None) and args.part != occupancy.ID:
-        cli.error("--resume is only available for " + occupancy.ID)
+    if getattr(args, "resume", None) and args.resume not in parents.get(args.part, ()):
+        cli.error("--resume requires the reviewed run ID for this experiment")
     if args.action == "review":
         try:
             module = lookups[args.part]
@@ -67,10 +68,10 @@ def main(args=None):
         return 2 if report["blockers"] else 0
     if args.action == "profile":
         result = profile()
-    elif args.part in (windows.ID, matched.ID):
-        result = occupancy.preview(lookups[args.part].plan(args.sleep))
-    elif args.part == occupancy.ID:
-        result = occupancy.preview(occupancy.plan(args.sleep, args.resume))
+    elif args.part == windows.ID:
+        result = occupancy.preview(windows.plan(args.sleep))
+    elif args.part in parents:
+        result = occupancy.preview(lookups[args.part].plan(args.sleep, args.resume))
     elif args.part == allocation.ID:
         result = allocation.plan(args.sleep)
     elif args.part == reuse.ID:

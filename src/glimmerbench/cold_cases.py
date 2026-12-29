@@ -108,11 +108,19 @@ def execute(s):
                 count = response["metrics"]["prompt_eval_count"]
                 record["input_verified"] = occupancy.input_verified(count, case["target_input"], s.expected_context)
                 if s.plan["id"] == matched.ID:
-                    record["input_verified"] = record["input_verified"] and count == matched.EVALUATED
+                    record["input_verified"] = (record["input_verified"] and count == matched.EVALUATED
+                                                and count + record["output_allowance"] + occupancy.RESERVE <= s.expected_context)
                 if not record["input_verified"]:
                     raise RuntimeError(f"Unverified prompt size: {label} reported {count}")
+            if not response["normal_stop"]:
+                reason = response["metrics"]["done_reason"]
+                if reason == "length":
+                    allowance = case["request"]["options"]["num_predict"]
+                    detail = "no visible answer" if response["first_visible_seconds"] is None else "partial answer"
+                    raise RuntimeError(f"Output limit reached ({allowance} tokens, {detail}): {label}")
+                raise RuntimeError(f"Abnormal completion ({reason}): {label}")
             if not record["hardware"]:
-                raise RuntimeError(f"Missing normal stop, resident context or GPU activity: {label}")
+                raise RuntimeError(f"Missing resident context or GPU activity: {label}")
             if not record["answer"]:
                 raise RuntimeError(f"Incorrect or incomplete answer: {label}")
         except BaseException as exc:

@@ -1,10 +1,41 @@
 # Session handoff · 2026-12-29
 
-**Next action** — After a fresh clean preflight, use the [owner commands](#owner-commands) for one `phase03p04_matched_windows` queue. Keep the six occupancy directories and the completed large-window directory. Review before preparing another phase.
+**Next action** — After a fresh preflight with an empty `blockers` list, use the [owner commands](#owner-commands) to resume the low, medium and high comparison at case 12 (96K high) with the temporary GNOME idle inhibitor. Preserve all prior evidence. Review the result before another attempt or phase.
+
+## 06d · Display timeout before case 12
+
+Run `53b61fe40af446e7b83377256ef2aec7` carried three verified passes from the earlier attempts and added eight more. The 32K and 64K up sweeps passed at low, medium and high. The 96K low and medium calls also passed. All 11 returned 524479, verified the requested context and both 512 batch settings, and released cleanly. The queue stopped after the 120 s monitored display wait. There was no dispatch for `up_ctx98304_in10240_middle_high`.
+
+The iGPU monitor was connected with neither GPU driving an active output. GNOME reported a 300 s idle delay, consistent with automatic blanking. The evidence cannot identify the exact trigger. Across 463 samples, peak junction, edge and memory temperatures were 83, 58 and 72 °C. Minimum sampled free dedicated VRAM was 4.95 GiB. No host or service swap traffic or new monitored journal faults appeared. Release was verified.
+
+The [display continuation](protocol.md#continuation-after-the-display-timeout) checks all three attempts and schedules only cases 12–30. Xhigh remains outside this comparison. All 170 offline tests passed, including 28 focused tests. Both previews start at the expected case. The GNOME wrapper launched an offline preview successfully. Long-duration display behavior still needs live verification.
+
+## 06d · Second xhigh output stop
+
+Owner run `4d5a540a75734301b812c7e9366b9894` carried three passes from `9a5487b90ce34b2380df6d056acc5b0a`. The 16K xhigh request stopped again with `done_reason=length`, 5,120 generated tokens, thinking present and no visible answer. Total request time was 97.24 s, including 3.53 s loading and 83.04 s generating at 61.65 tokens/s. The runtime reported 10,241 prompt tokens at 961.58 tokens/s. Journal review confirmed a successful HTTP request, two 16,384 contexts, batch and microbatch 512 and 3,015/8,413 draft tokens accepted. The evidence cannot establish how many tokens xhigh would need or why it differed from the earlier occupancy control.
+
+The single case passed its input and headroom checks. The aggregate flags required the entire queue to finish. Across 107 samples, peak junction, edge and memory temperatures were 75, 58 and 74 °C. Minimum sampled free VRAM was 5.22 GiB. The cap stayed at 272 W, peak measured power was 314 W, and the monitored journal counters stayed unchanged. Release was verified with zero observed host and service swap-in/out.
+
+With the 512-token reserve, the largest allowable 16K output is 5,631 tokens. The [v3 continuation](protocol.md#three-effort-continuation) sets xhigh aside. It preserves all three verified passes and schedules 27 unchanged requests across the other efforts. The original 40-case comparison remains incomplete. Any later xhigh experiment needs a separate plan.
+
+Before the v3 run, 166 offline tests passed and the simulated review reached 15 pairs.
+
+## 06d · First xhigh output stop
+
+Owner run `9a5487b90ce34b2380df6d056acc5b0a` stopped at `up_ctx16384_in10240_middle_xhigh`. The first three 16K calls returned 524479, verified the batch settings and released cleanly. The fourth call evaluated the same 10,241-token prompt and reached `done_reason=length` during reasoning. There was no visible answer. The combined error message included context and GPU activity, both confirmed by telemetry. Release was verified and no swap traffic was observed. Minimum free VRAM on case 4 was 5.23 GiB. Peak junction temperature for the attempt was 82 °C.
+
+| Effort | Generated tokens | Total seconds | Outcome |
+|---|---:|---:|---|
+| low | 67 | 14.81 | Pass |
+| medium | 425 | 20.31 | Pass |
+| high | 810 | 23.52 | Pass |
+| xhigh | 2,048 | 47.11 | Output limit, excluded |
+
+The v2 continuation increased the xhigh allowance to 5,120 tokens. The first three up-sweep baselines were measured in an earlier session, so consider session variation when comparing timings.
 
 ## FIX-20261229-06d · Matched windows and efforts
 
-[Order 06d](protocol.md#06d--matched-windows-and-efforts) is ready for an owner run. All 157 offline tests passed, including 15 focused tests. Both preview modes cover 40 cases. The reviewed prerequisites verified locally. Read-only replay of the journal parser recovered the two 512 settings for the large-window cases and 1,024 on earlier 10K controls. Whether this runtime honors the explicit 512 request at every window remains unmeasured. No new chat, service change or shutdown was performed.
+[Order 06d](protocol.md#06d--matched-windows-and-efforts) was originally prepared for a 40-call owner run. All 157 offline tests passed, including 15 focused tests. Both preview modes cover 40 cases. The reviewed prerequisites verified locally. Read-only replay of the journal parser recovered the two 512 settings for the large-window cases and 1,024 on earlier 10K controls. Whether this runtime honors the explicit 512 request at every window remains unmeasured. No new chat, service change or shutdown was performed.
 
 The 32K and 64K controls at 20,482 input generated 67 tokens in 0.910 s and 63 tokens in 0.810 s respectively. Draft acceptance was 48/76 versus 45/68. The 64K case generated at a higher rate but took 1.33 s longer overall. A larger allocation alone cannot explain this result. The new comparison fixes the prompt, verifies the batch sizes, measures reported draft acceptance when available and reverses the order of the second sweep.
 
@@ -211,7 +242,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Review the completed series and preview the 40 new calls offline. Neither preview sends a chat or requests power-off.
+Review the completed series and preview the 19 remaining calls offline. Neither preview sends a chat or requests power-off.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -221,8 +252,8 @@ python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
-python3 -m glimmerbench preview phase03p04_matched_windows
-python3 -m glimmerbench preview phase03p04_matched_windows --sleep
+python3 -m glimmerbench preview phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7
+python3 -m glimmerbench preview phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7 --sleep
 ```
 
 Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
@@ -240,19 +271,19 @@ python3 -m glimmerbench preflight --wake-gpu
 
 ### Run once after a clean preflight
 
-Keep the iGPU display awake and other GPU clients idle. Choose one command. The first leaves the PC on.
+Run from an unlocked terminal in the active Ubuntu GNOME desktop session. Leave the monitor on and other GPU clients idle. The wrapper requests idle inhibition for the command lifetime. It can delay automatic screen locking, so keep the PC attended. It changes no persistent setting. A manual lock or a sleeping monitor can still interrupt the run. Choose one command. The first leaves the PC on.
 
 ```bash
-python3 -m glimmerbench run phase03p04_matched_windows
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7
 ```
 
 Alternatively, request normal power-off after terminal handling and one visible 120-second countdown. This includes failure or pause after queue start.
 
 ```bash
-python3 -m glimmerbench run phase03p04_matched_windows --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase03p04_matched_windows --resume 53b61fe40af446e7b83377256ef2aec7 --sleep
 ```
 
-Allow 30–75 minutes, up to 120 minutes before the optional countdown. Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels power-off. A stopped queue needs review before another attempt.
+Allow 15–45 minutes, up to 120 minutes before the optional countdown. Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels power-off. A stopped queue needs review before another attempt.
 
 ### Review offline
 
@@ -262,7 +293,7 @@ export PYTHONPATH="$PWD/src"
 python3 -m glimmerbench review phase03p04_matched_windows
 ```
 
-Check batch and microbatch, input, output counts, rates, minimum free VRAM, answer and release. A full pass has 40 successful calls and 20 verified pairs. Review exits with code 2 on failure or incomplete evidence. Preserve the directory under `.local/runs/phase03p04_matched_windows/<run-id>/` and inspect dispatch, response, case and telemetry after interruption.
+Check batch and microbatch, input, output counts, rates, minimum free VRAM, answer and release. A v4 pass has 11 carried and 19 new successes for 15 verified pairs. Both xhigh failures remain separate. Review exits with code 2 on failure or incomplete evidence. Preserve the directory under `.local/runs/phase03p04_matched_windows/<run-id>/` and inspect dispatch, response, case and telemetry after interruption.
 
 ## Earlier cold attempts
 

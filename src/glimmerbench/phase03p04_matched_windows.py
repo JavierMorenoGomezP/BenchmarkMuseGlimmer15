@@ -10,6 +10,16 @@ from . import desktop, phase03p02_occupancy as occupancy, phase03p03_windows as 
 ID = "phase03p04_matched_windows"
 PASS = "9af59f929086415ca7823486b0da80be"
 PASS_DIGEST = "de72c78ced8bf57b4c02582c4a213db32479e94218bf9af18369d59d74988c75"
+REVIEWED_STOP = "9a5487b90ce34b2380df6d056acc5b0a"
+STOP_DIGEST = "18fcde0a114b09e3d57fb685460eac810efae0955ec4442bab15cd62fbf7d11c"
+SECOND_STOP = "4d5a540a75734301b812c7e9366b9894"
+SECOND_DIGEST = "5080cbc13bd4bcf12ed5ff031e8d48d9f82074608dbef05700bee584bd37f737"
+DISPLAY_STOP = "53b61fe40af446e7b83377256ef2aec7"
+DISPLAY_DIGEST = "87962568ff7c64140d9a117cef50ac62dd0e32a3be93d1fa07dcffdd0d68310f"
+RESUME_IDS = (REVIEWED_STOP, SECOND_STOP, DISPLAY_STOP)
+DISPLAY_PASSES = 8
+CARRIED = 3
+XHIGH_OUTPUT = 5120
 CONTEXTS = (16384, 32768, *windows.CONTEXTS)
 EFFORTS = occupancy.EFFORTS
 TARGET = 10240
@@ -34,7 +44,9 @@ def prerequisite(runs):
     return PASS
 
 
-def plan(sleep=False):
+def plan(sleep=False, resume=None):
+    if resume is not None and resume not in RESUME_IDS:
+        raise ValueError("Only the reviewed matched-window output stop can be resumed")
     data = windows.plan(sleep)
     cases = []
     for sweep in SWEEPS:
@@ -59,7 +71,118 @@ def plan(sleep=False):
     )
     del data["input_tolerance_percent"]
     data["stop_on"] += ["missing or conflicting per-request batch evidence", "unexpected input count or missing rates"]
+    if resume in (SECOND_STOP, DISPLAY_STOP):
+        remaining = [c for c in cases[CARRIED:] if c["effort"] != "xhigh"]
+        prerequisite = data["prerequisite"]
+        data.update(configuration="matched-windows-v3", scorer="matched-lookup-v3",
+                    resume_from=resume, resume_sha256=SECOND_DIGEST, earlier_attempts={REVIEWED_STOP: STOP_DIGEST},
+                    carried_cases=CARRIED, cases=remaining, max_requests=len(remaining),
+                    efforts=[e for e in EFFORTS if e != "xhigh"], estimated_minutes=[20, 60],
+                    prerequisite=prerequisite + ", both reviewed output stops and no later attempt",
+                    comparison="Low, medium and high only. Carry the three 16K passes. Compare each window "
+                               "with 16K within effort and sweep. Both xhigh stops remain failures.")
+        if resume == DISPLAY_STOP:
+            remaining = remaining[DISPLAY_PASSES:]
+            data["earlier_attempts"][SECOND_STOP] = SECOND_DIGEST
+            data.update(configuration="matched-windows-v4", resume_sha256=DISPLAY_DIGEST,
+                        carried_cases=CARRIED + DISPLAY_PASSES, cases=remaining, max_requests=len(remaining),
+                        estimated_minutes=[15, 45],
+                        prerequisite=prerequisite + ", both output stops, the display timeout and no later attempt",
+                        comparison="Low, medium and high only. Carry 11 passes. Compare each window with 16K "
+                                   "within effort and sweep. Both xhigh stops remain failures.",
+                        display_guidance="Run under gnome-session-inhibit --inhibit=idle to prevent automatic "
+                                         "blanking. Keep the iGPU monitor awake and the XTX display-free.")
+    elif resume == REVIEWED_STOP:
+        # Keep the original three passes and match the new ceiling across
+        # every window and both sweeps of the previously uncompleted effort.
+        budgets = {e: XHIGH_OUTPUT if e == "xhigh" else occupancy.OUTPUT for e in EFFORTS}
+        for spec in cases:
+            options = spec["request"]["options"]
+            options["num_predict"] = budgets[spec["effort"]]
+            if EVALUATED + options["num_predict"] + occupancy.RESERVE > options["num_ctx"]:
+                raise ValueError("Insufficient context for matched output and reserve")
+        del data["output_tokens"]
+        data.update(configuration="matched-windows-v2", scorer="matched-lookup-v2",
+                    resume_from=resume, resume_sha256=STOP_DIGEST, carried_cases=CARRIED,
+                    cases=cases[CARRIED:], max_requests=len(cases) - CARRIED,
+                    output_tokens_by_effort=budgets, estimated_minutes=[35, 90],
+                    prerequisite=data["prerequisite"] + ", intact reviewed output stop and no later attempt")
     return data
+
+
+def verify_stop(path, digest, original, prior):
+    """Revalidate the pinned attempt and separate the final length stop from its passes."""
+    if not path.is_dir() or occupancy.evidence_digest(path) != digest:
+        raise RuntimeError(f"Missing or changed matched-window evidence: {path}")
+    saved = json.loads((path / "start.json").read_text())["plan"]
+    result = json.loads((path / "result.json").read_text())
+    records = result["cases"]
+    specs = original["cases"][:CARRIED + 1 - len(prior)]
+    if prior and (saved["resume_sha256"] != STOP_DIGEST or saved["resume_from"] != REVIEWED_STOP
+                  or result["resume_from"] != REVIEWED_STOP or result["carried_cases"] != len(prior)
+                  or result["attempted_this_run"] != 1 or result["resumed_at_case"] != specs[0]["label"]):
+        raise RuntimeError("Unexpected matched-window resume history")
+    if (any(saved[key] != original[key] for key in ("id", "cases", "configuration", "scorer",
+            "model_digest", "limits", "predecessor_sha256", "required_batch", "required_microbatch"))
+            or result["status"] != "failed" or result["passed"] or result["release"] != "verified"
+            or result["cleanup_error"] is not None or result["result"] != summary(prior + records)
+            or [c["label"] for c in records] != [s["label"] for s in specs]
+            or {p.name for p in path.glob("*_dispatch.json")} != {s["label"] + "_dispatch.json" for s in specs}):
+        raise RuntimeError("Unexpected matched-window stop or workload")
+    for index, (spec, case) in enumerate(zip(specs, records)):
+        if json.loads((path / (case["label"] + "_result.json")).read_text()) != case:
+            raise RuntimeError("Inconsistent prior case evidence")
+        if index < len(records) - 1:
+            if case["passed"] is not True:
+                raise RuntimeError("Incomplete prior matched-window pass")
+            windows.verify_pass(path, spec, case)
+            verify_pass(path, spec, case)
+    failed = records[-1]
+    allowance = specs[-1]["request"]["options"]["num_predict"]
+    if (failed["passed"] or failed["answer"] or failed["release"] != "verified" or failed["cleanup_error"]
+            or failed["metrics"]["done_reason"] != "length" or failed["metrics"]["eval_count"] != allowance
+            or failed["output_allowance"] != allowance or failed["first_visible_seconds"] is not None
+            or not failed["input_verified"] or not failed["headroom"] or failed["observed_context"] != CONTEXTS[0]
+            or failed["metrics"]["prompt_eval_count"] != EVALUATED or failed["effort"] != "xhigh"):
+        raise RuntimeError("Expected the reviewed xhigh output-limit stop")
+    return records
+
+
+def reviewed_prefix(root):
+    return verify_stop(root / REVIEWED_STOP, STOP_DIGEST, plan(), [])[:-1]
+
+
+def display_prefix(root, prior):
+    """Only the pinned between-call timeout with no next dispatch permits this continuation."""
+    path = root / DISPLAY_STOP
+    if not path.is_dir() or occupancy.evidence_digest(path) != DISPLAY_DIGEST:
+        raise RuntimeError(f"Missing or changed display-stop evidence: {path}")
+    original = plan(resume=SECOND_STOP)
+    data = windows.validate_series(path, original, lambda rows: summary(rows, original["efforts"]),
+                                   verify_pass, prior)
+    records = data["cases"]
+    next_label = original["cases"][DISPLAY_PASSES]["label"]
+    wait = json.loads((path / (next_label + "_display_wait.json")).read_text())
+    dispatched = {p.name for p in path.glob("*_dispatch.json")}
+    if (data["status"] != "failed" or data["passed"] or data["release"] != "verified" or data["cleanup_error"]
+            or data["error"] != f"TimeoutError: Display wake deadline before {next_label}: {wait['reason']}"
+            or (path / (next_label + "_display_wake.json")).exists()
+            or len(records) != DISPLAY_PASSES or not all(c["passed"] is True for c in records)
+            or dispatched != {c["label"] + "_dispatch.json" for c in records}):
+        raise RuntimeError("Expected the reviewed display timeout before case 12 with eight released passes")
+    return prior + records
+
+
+def resume_prefix(root, resume):
+    expected = set(RESUME_IDS[:RESUME_IDS.index(resume) + 1])
+    if not root.is_dir() or {p.name for p in root.iterdir()} != expected:
+        raise RuntimeError(f"Resume requires exactly the reviewed matched-window attempts: {sorted(expected)}")
+    prior = reviewed_prefix(root)
+    if SECOND_STOP in expected:
+        verify_stop(root / SECOND_STOP, SECOND_DIGEST, plan(resume=REVIEWED_STOP), prior)
+    if DISPLAY_STOP in expected:
+        prior = display_prefix(root, prior)
+    return prior
 
 
 def parse_journal(lines, dispatch, released):
@@ -132,12 +255,15 @@ def qualify(case, released, deadline):
     case["comparison_verified"] = case["passed"]
 
 
-def summary(records):
+def summary(records, efforts=EFFORTS):
     passed = {(c["effort"], c["requested_context"], c["sweep"]) for c in records if c["passed"]}
     pairs = sum(all((effort, ctx, sweep) in passed for sweep in SWEEPS)
-                for effort in EFFORTS for ctx in CONTEXTS)
-    return dict(planned=len(SWEEPS) * len(EFFORTS) * len(CONTEXTS), attempted=len(records),
-                passed=len(passed), exact_answers=sum(c["answer"] is True for c in records), verified_pairs=pairs)
+                for effort in efforts for ctx in CONTEXTS)
+    result = dict(planned=len(SWEEPS) * len(efforts) * len(CONTEXTS), attempted=len(records),
+                  passed=len(passed), exact_answers=sum(c["answer"] is True for c in records), verified_pairs=pairs)
+    if "xhigh" not in efforts:
+        result.update(efforts=list(efforts), xhigh_failed_attempts=2, original_four_effort_complete=False)
+    return result
 
 
 def verify_pass(path, spec, case):
@@ -171,4 +297,28 @@ def comparisons(records):
 
 
 def review(runs):
+    root = runs / ID
+    if (root / REVIEWED_STOP).is_dir():
+        prefix = reviewed_prefix(root)
+        print(f"Prior run {REVIEWED_STOP}: case 4 reached 2048 output tokens without a visible answer. "
+              "Release verified. Three earlier passes retained.")
+        if (root / SECOND_STOP).is_dir():
+            verify_stop(root / SECOND_STOP, SECOND_DIGEST, plan(resume=REVIEWED_STOP), prefix)
+            print(f"Prior run {SECOND_STOP}: xhigh reached 5120 tokens with no visible answer. "
+                  "Release verified. The four-effort comparison remains incomplete.")
+            if len(list(root.iterdir())) > 2:
+                current = plan(resume=SECOND_STOP)
+                if (root / DISPLAY_STOP).is_dir():
+                    carried = display_prefix(root, prefix)
+                    print(f"Prior run {DISPLAY_STOP}: display wake timed out before case 12. "
+                          "Eleven passes retained. Case 12 was never dispatched in that attempt.")
+                    if len(list(root.iterdir())) > 3:
+                        prefix = carried
+                        current = plan(resume=DISPLAY_STOP)
+                print("Three-effort comparison only (low, medium, high).")
+                return windows.review_series(runs, current, lambda rows: summary(rows, current["efforts"]),
+                                             verify_pass, comparisons, prefix=prefix)
+        if len(list(root.iterdir())) > 1:
+            return windows.review_series(runs, plan(resume=REVIEWED_STOP), summary, verify_pass,
+                                         comparisons, prefix=prefix)
     return windows.review_series(runs, plan(), summary, verify_pass, comparisons)

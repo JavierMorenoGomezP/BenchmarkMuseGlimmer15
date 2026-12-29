@@ -29,16 +29,20 @@ def read_answer(response, started, expected="12", *, max_input=512, max_output=f
     first_visible = None
     size = 0
     final = None
-    for _ in range(4096):
+    # Allow streamed reasoning chunks plus the terminal record and EOF.
+    # Retain the original bounds for all requests through 2048 tokens.
+    max_bytes = max(2_000_000, 900 * max_output)
+    tag = first.profile()["tag"]
+    for _ in range(max(4096, 2 * max_output)):
         line = response.readline(65537)
         if not line:
             break
         size += len(line)
-        if final is not None or len(line) > 65536 or size > 2_000_000 or not line.endswith(b"\n"):
+        if final is not None or len(line) > 65536 or size > max_bytes or not line.endswith(b"\n"):
             raise ValueError("Malformed or excessive stream")
         row = json.loads(line)
         message = row["message"]
-        if (row["model"] != first.profile()["tag"] or type(row["done"]) is not bool
+        if (row["model"] != tag or type(row["done"]) is not bool
                 or row.get("error") or row.get("truncated") or message["role"] != "assistant"):
             raise ValueError("Invalid stream identity or status")
         chunk = message["content"]
@@ -194,7 +198,10 @@ class Supervisor:
         if Path.cwd() != Path(__file__).resolve().parents[2]:
             raise RuntimeError("Run from the Glimmer benchmark checkout root")
         if self.plan.get("resume_from"):
-            self.prior_cases = occupancy.resume_prefix(self.store.root)
+            if self.plan["id"] == matched.ID:
+                self.prior_cases = matched.resume_prefix(self.store.root, self.plan["resume_from"])
+            else:
+                self.prior_cases = occupancy.resume_prefix(self.store.root)
         else:
             self.store.admit()
         if self.plan["id"] == repeat.ID:
@@ -537,7 +544,7 @@ class Supervisor:
             answer = complete and all(c["answer"] for c in self.case_results)
             if self.plan["id"] in cold_cases.LOOKUP_SERIES:
                 if self.plan["id"] == matched.ID:
-                    self.result = matched.summary(self.case_results)
+                    self.result = matched.summary(self.prior_cases + self.case_results, self.plan["efforts"])
                     summary["comparison_verified"] = complete and all(c["comparison_verified"] for c in self.case_results)
                 elif self.plan["id"] == windows.ID:
                     self.result = windows.summary(self.case_results)
@@ -588,14 +595,14 @@ class Supervisor:
 
 
 def run(sleep=False, part=first.ID, *, resume=None):
-    if resume is not None and part != occupancy.ID:
-        raise ValueError("Only occupancy supports resume")
+    if resume is not None and part not in (occupancy.ID, matched.ID):
+        raise ValueError("Only occupancy and matched windows support resume")
     s = Supervisor()
     if part == occupancy.ID:
         s.plan = occupancy.plan(sleep, resume)
         s.store = guard.Evidence(guard.ROOT.parent / part)
     elif part in (windows.ID, matched.ID):
-        s.plan = matched.plan(sleep) if part == matched.ID else windows.plan(sleep)
+        s.plan = matched.plan(sleep, resume) if part == matched.ID else windows.plan(sleep)
         s.store = guard.Evidence(guard.ROOT.parent / part)
     elif part == allocation.ID:
         s.plan = allocation.plan(sleep)

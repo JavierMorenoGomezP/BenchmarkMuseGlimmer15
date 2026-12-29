@@ -167,7 +167,7 @@ Stop at the first failure. Preserve partial records and report the last context 
 
 ## 06d · Matched windows and efforts
 
-`phase03p04_matched_windows` compares prompt and generation rates across allocated windows at the same evaluated input and requested effort. Use `matched-windows-v1` with the exact `lookup-v1` middle prompt from the earlier 10K comparisons. Only `num_ctx` and `think` vary across requests. Keep the current model, runtime, automatic placement, configured Q4_0 KV, one fresh user message, seed 7900, temperature 0, truncation disabled, 2,048 output, 512 reserve, 5 s expiry and explicit `num_batch=512`. No service changes.
+`phase03p04_matched_windows` compares prompt and generation rates across allocated windows at the same evaluated input and requested effort. The initial `matched-windows-v1` run used the exact `lookup-v1` middle prompt from the earlier 10K comparisons. Only `num_ctx` and `think` vary across requests. Keep the current model, runtime, automatic placement, configured Q4_0 KV, one fresh user message, seed 7900, temperature 0, truncation disabled, 2,048 output, 512 reserve, 5 s expiry and explicit `num_batch=512`. No service changes.
 
 | Sweep | Context order | Effort order at each context | Calls |
 |---|---|---|---:|
@@ -180,7 +180,29 @@ Score with `matched-lookup-v1`. Require the exact integer 524479, normal stop be
 
 Estimate 30–75 minutes. Allow at most 40 calls and 7,200 s including admission and recovery. Each call retains the 180 s limit, 5 s cancellation and 45 s release window. The common opt-in countdown runs once after finalization. On a stop, preserve evidence and review before any further attempt. There is no automatic continuation.
 
+### Historical continuation after the first 16K xhigh stop
+
+The first continuation used `matched-windows-v2` and `matched-lookup-v2` with explicit `--resume 9a5487b90ce34b2380df6d056acc5b0a`. Require the reviewed directory alone, its exact file digest, verified release, three revalidated passes and the fourth request's 2,048-token length stop. Repeat all live admission checks. Keep the failed dispatch in the original evidence and start a new directory at case 4. The 37 remaining calls include all ten xhigh observations. Estimate 35–90 minutes, with a 7,200 s queue limit, 180 s per call and zero automatic retries. Keep all recovery and safety limits above. Another stop requires a new review.
+
+Allow 5,120 output tokens at xhigh across every window and both sweeps. Retain 2,048 for low, medium and high. The smallest context fits 10,241 evaluated input + 5,120 output + 512 reserve with 511 tokens to spare. Require a normal stop strictly below the corresponding allowance. A length stop with no visible answer still fails. Keep the original prompt, target, sampling settings, batch checks and all other pass criteria. Compare windows within the same effort. Flag the session break after the first three baselines and avoid attributing cross-effort differences solely to reasoning effort.
+
+### Three-effort continuation
+
+The three-effort run used `matched-windows-v3` and `matched-lookup-v3` with `--resume 4d5a540a75734301b812c7e9366b9894`. The second 16K xhigh stop exhausted 5,120 tokens. Verify both reviewed directories by digest, their linked attempts, failed outcomes, verified release and three earlier passes. Reject missing, modified or later evidence. Run the full admission checks again.
+
+Keep the original question for low, medium and high. Remove xhigh from both sweeps and retain the three original 16K passes. Start at 32K low. Use the same 10,241-token prompt, 2,048 output, 512 reserve, exact answer, batch settings, rate, resource and release checks. Keep the 180 s call deadline, 5 s cancellation, 45 s release and 7,200 s queue limit. Estimate 20–60 minutes for up to 27 new cold calls. Stop on any failure, including output exhaustion. No retries.
+
+A v3 pass requires all 30 cases and 15 pairs across the three efforts. Report both xhigh failures and leave the original four-effort comparison incomplete. Review the three-effort result before deciding on a separate xhigh test. Account for the break between the initial 16K observations and the rest of the up sweep.
+
 Review both raw observations, then median and range by effort and context. Compare each rate with 16K in the same sweep and effort using percent change. Compare total latency by subtraction in seconds. Exclude incomplete pairs from comparisons and show attempted, passed and verified-pair counts. Inspect generated length and draft acceptance alongside speed. These two observations per condition cannot establish statistical significance, sustained throughput, full-window accuracy or a programming default.
+
+### Continuation after the display timeout
+
+Use `matched-windows-v4` with the unchanged `matched-lookup-v3` scorer and explicit `--resume 53b61fe40af446e7b83377256ef2aec7`. Require exactly the three reviewed directories and their pinned digests. Verify both earlier stops, the 11 passing cases, the between-call display timeout, verified release and absence of a twelfth dispatch. Check all prerequisites and live admission again under both locks. Preserve every attempt and start a new directory at 96K high.
+
+Use the [GNOME wrapper](state.md#owner-commands) for temporary idle inhibition. Automatic screen locking may be delayed while it runs. The active iGPU display, zero XTX outputs, monitored 120 s wake wait, cooling, watchdog and all other gates remain mandatory. If prompted to wake the display, move the mouse before the deadline. The wrapper leaves persistent settings unchanged.
+
+The remaining 19 cold requests are identical to the v3 suffix. Estimate 15–45 minutes with 7,200 s maximum, 180 s per call, 5 s cancellation, 45 s release and zero automatic retries. Stop and review on any failure. A pass still requires 30 correct, verified calls and 15 pairs. Account for the session breaks after cases 3 and 11. The original xhigh comparison stays incomplete.
 
 ## Evidence and comparisons
 

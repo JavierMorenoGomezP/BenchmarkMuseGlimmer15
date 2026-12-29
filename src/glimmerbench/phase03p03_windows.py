@@ -100,9 +100,12 @@ def verify_pass(path, spec, case):
             raise ValueError(f"Response disagrees with case result: {label} {key}")
     metrics = case["metrics"]
     free = case["min_free_vram_bytes"]
+    allowance = spec["request"]["options"]["num_predict"]
     if (case["visible_integer"] != spec["expected_visible"] or metrics["done_reason"] != "stop"
-            or type(metrics["eval_count"]) is not int or not 0 < metrics["eval_count"] < occupancy.OUTPUT
+            or case["output_allowance"] != allowance or response["output_allowance"] != allowance
+            or type(metrics["eval_count"]) is not int or not 0 < metrics["eval_count"] < allowance
             or not occupancy.input_verified(metrics["prompt_eval_count"], spec["target_input"], ctx)
+            or metrics["prompt_eval_count"] + allowance + occupancy.RESERVE > ctx
             or not all(case[k] is True for k in ("hardware", "answer", "normal_stop", "headroom", "input_verified"))
             or not desktop.finite(free) or free <= policy.ADVANCE_FREE_VRAM_BYTES
             or case["release"] != "verified" or case.get("cleanup_error")):
@@ -113,14 +116,8 @@ def review(runs):
     return review_series(runs, plan(), summary)
 
 
-def review_series(runs, current, summarize, verify_extra=None, comparisons=None):
-    """Check durable records before crediting a tier. Partial runs remain visible."""
-    root = runs / current["id"]
-    paths = list(root.glob("*"))
-    if len(paths) != 1:
-        raise ValueError(f"Expected one attempt under {root}")
-    path, = paths
-    print(path)
+def validate_series(path, current, summarize, verify_extra, prior):
+    """Validate the saved plan, lineage and every credited case before review or resume."""
     if not (path / "result.json").is_file():
         raise ValueError("No terminal evidence. Inspect dispatch, response and sample files before recovery.")
     start = json.loads((path / "start.json").read_text())
@@ -128,38 +125,70 @@ def review_series(runs, current, summarize, verify_extra=None, comparisons=None)
     for key in ("id", "cases", "model_digest", "configuration", "fixture", "scorer", "predecessor",
                 "predecessor_sha256", "limits", "queue_seconds", "chat_seconds", "release_seconds",
                 "reserve_tokens", "max_requests", "retries", "release_policy",
-                "power_policy", "thermal_policy", "display_policy", "output_tokens", "max_evaluated_input"):
+                "power_policy", "thermal_policy", "display_policy", "max_evaluated_input"):
         if saved[key] != current[key]:
             raise ValueError(f"Unexpected window plan: {key}")
-    for key in ("input_tolerance_percent", "expected_evaluated_input", "required_batch", "required_microbatch"):
+    for key in ("input_tolerance_percent", "expected_evaluated_input", "required_batch", "required_microbatch",
+                "output_tokens", "output_tokens_by_effort", "resume_from", "resume_sha256", "carried_cases",
+                "earlier_attempts", "efforts"):
         if saved.get(key) != current.get(key):
             raise ValueError(f"Unexpected window plan: {key}")
     check_service(start["inventory"])
     data = json.loads((path / "result.json").read_text())
     records = data["cases"]
+    if prior and (data.get("resume_from") != current["resume_from"] or data.get("carried_cases") != len(prior)
+                  or data.get("attempted_this_run") != len(records)
+                  or data.get("resumed_at_case") != current["cases"][0]["label"]):
+        raise ValueError("Inconsistent window resume lineage")
     specs = current["cases"][:len(records)]
     if ([r["label"] for r in records] != [s["label"] for s in specs]
-            or any(not r["passed"] for r in records[:-1]) or data["result"] != summarize(records)
+            or any(not r["passed"] for r in records[:-1]) or data["result"] != summarize(prior + records)
             or not (path / "samples.jsonl").stat().st_size):
         raise ValueError("Inconsistent window history or missing telemetry")
     if verify_extra:
         verified = len(records) == current["max_requests"] and all(c["comparison_verified"] for c in records)
         if data["comparison_verified"] is not verified or (data["passed"] and not verified):
             raise ValueError("Inconsistent comparison status")
-        print("case batch microbatch draft_accepted/generated", end=" ")
-    print("requested observed target evaluated generated load_s visible_s total_s prompt_tps gen_tps "
-          "min_free_GiB peak_W hardware input answer release passed")
     for spec, case in zip(specs, records):
         label = spec["label"]
         if json.loads((path / (label + "_result.json")).read_text()) != case:
             raise ValueError(f"Inconsistent case result: {label}")
-        metrics = case.get("metrics", {})
-        count = metrics.get("prompt_eval_count")
-        free = case.get("min_free_vram_bytes")
         if case["passed"]:
             verify_pass(path, spec, case)
             if verify_extra:
                 verify_extra(path, spec, case)
+    if data["passed"] and (data["status"] != "completed" or data["release"] != "verified"
+                           or data["error"] or data["cleanup_error"]
+                           or not all(data[k] is True for k in ("hardware", "answer", "input_verified", "headroom"))
+                           or {p.name for p in path.glob("*_dispatch.json")} != {s["label"] + "_dispatch.json" for s in specs}
+                           or len(records) != current["max_requests"] or not all(c["passed"] for c in records)):
+        raise ValueError("Incomplete window completion")
+    return data
+
+
+def review_series(runs, current, summarize, verify_extra=None, comparisons=None, *, prefix=None):
+    """Check durable records before crediting a tier. Partial runs remain visible."""
+    root = runs / current["id"]
+    prior = prefix or []
+    paths = [p for p in root.glob("*") if p.name != current.get("resume_from")
+             and p.name not in current.get("earlier_attempts", {})]
+    if len(paths) != 1:
+        raise ValueError(f"Expected one attempt under {root}")
+    path, = paths
+    print(path)
+    data = validate_series(path, current, summarize, verify_extra, prior)
+    records = data["cases"]
+    if verify_extra:
+        print("case batch microbatch draft_accepted/generated", end=" ")
+    print("requested observed target evaluated generated load_s visible_s total_s prompt_tps gen_tps "
+          "min_free_GiB peak_W hardware input answer release passed")
+    for index, case in enumerate(prior + records):
+        if prior and index == len(prior):
+            print("--- resumed attempt ---")
+        label = case["label"]
+        metrics = case.get("metrics", {})
+        count = metrics.get("prompt_eval_count")
+        free = case.get("min_free_vram_bytes")
         if verify_extra:
             info = case.get("runtime_settings", {})
             print(label, info.get("n_batch"), info.get("n_ubatch"),
@@ -170,13 +199,7 @@ def review_series(runs, current, summarize, verify_extra=None, comparisons=None)
                   free / desktop.GIB if free is not None else None, case.get("peak_power_w"),
                   case["hardware"], case["input_verified"], case["answer"], case["release"], case["passed"]]
         print(*(round(v, 3) if isinstance(v, float) else v for v in values))
-    if data["passed"] and (data["status"] != "completed" or data["release"] != "verified"
-                           or data["error"] or data["cleanup_error"]
-                           or not all(data[k] is True for k in ("hardware", "answer", "input_verified", "headroom"))
-                           or {p.name for p in path.glob("*_dispatch.json")} != {s["label"] + "_dispatch.json" for s in specs}
-                           or len(records) != current["max_requests"] or not all(c["passed"] for c in records)):
-        raise ValueError("Incomplete window completion")
     print(json.dumps({k: v for k, v in data.items() if k != "cases"}, indent=2))
     if comparisons:
-        comparisons(records)
+        comparisons(prior + records)
     return 0 if data["passed"] else 2

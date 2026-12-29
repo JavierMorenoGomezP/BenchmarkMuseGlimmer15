@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from glimmerbench import first_run as live, queue, desktop
 from glimmerbench import phase03p04_matched_windows as matched
 from glimmerbench.__main__ import main
+from test_phase02p01_reuse import stream
 from test_phase03p02_occupancy import LookupFixture
 
 
@@ -55,6 +56,70 @@ class Plan(unittest.TestCase):
             self.assertEqual("120 seconds" in p["shutdown"], bool(args))
             self.assertNotIn("input_tolerance_percent", p)
             self.assertIn("abbreviated", out.getvalue())
+
+    def test_resume_preview_matches_all_xhigh_budgets_and_preserves_other_requests(self):
+        out = io.StringIO()
+        with patch("socket.socket", side_effect=AssertionError), patch("subprocess.run", side_effect=AssertionError), \
+                patch.object(matched, "resume_prefix", side_effect=AssertionError), redirect_stdout(out):
+            self.assertEqual(main(["preview", matched.ID, "--resume", matched.REVIEWED_STOP, "--sleep"]), 0)
+        p = json.loads(out.getvalue())
+        self.assertEqual([p[k] for k in ("max_requests", "queue_seconds", "chat_seconds", "release_seconds",
+                                         "retries", "carried_cases")], [37, 7200, 180, 45, 0, 3])
+        self.assertEqual(p["configuration"], "matched-windows-v2")
+        self.assertFalse(p["live_enabled"])
+        self.assertEqual(p["cases"][0]["label"], "up_ctx16384_in10240_middle_xhigh")
+        self.assertEqual(sum(s["effort"] == "xhigh" for s in p["cases"]), 10)
+        expected = matched.plan()["cases"][3:]
+        for spec in expected:
+            options = spec["request"]["options"]
+            if spec["effort"] == "xhigh":
+                options["num_predict"] = 5120
+            self.assertLessEqual(10241 + options["num_predict"] + 512, options["num_ctx"])
+        self.assertEqual(matched.plan(resume=matched.REVIEWED_STOP)["cases"], expected)
+        with patch.object(matched, "XHIGH_OUTPUT", 5632), self.assertRaisesRegex(ValueError, "Insufficient context"):
+            matched.plan(resume=matched.REVIEWED_STOP)
+
+    def test_second_resume_preserves_requests_and_reverse_order(self):
+        expected = [s for s in matched.plan()["cases"] if s["effort"] != "xhigh"]
+        p = matched.plan(resume=matched.SECOND_STOP)
+        self.assertEqual(p["cases"], expected[3:])
+        self.assertEqual(p["max_requests"], 27)
+        self.assertEqual(p["cases"][0]["label"], "up_ctx32768_in10240_middle_low")
+        self.assertEqual(p["efforts"], ["low", "medium", "high"])
+        self.assertEqual(p["earlier_attempts"], {matched.REVIEWED_STOP: matched.STOP_DIGEST})
+        self.assertEqual(p["resume_sha256"], matched.SECOND_DIGEST)
+        self.assertEqual(p["retries"], 0)
+        out = io.StringIO()
+        with patch("socket.socket", side_effect=AssertionError), patch("subprocess.run", side_effect=AssertionError), \
+                patch.object(matched, "resume_prefix", side_effect=AssertionError), redirect_stdout(out):
+            self.assertEqual(main(["preview", matched.ID, "--resume", matched.SECOND_STOP, "--sleep"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["max_requests"], 27)
+
+    def test_display_resume_preview_is_exact_suffix_without_side_effects(self):
+        remaining = matched.plan(resume=matched.SECOND_STOP)["cases"][8:]
+        self.assertEqual(matched.plan(resume=matched.DISPLAY_STOP)["cases"], remaining)
+        for flags in ([], ["--sleep"]):
+            out = io.StringIO()
+            with patch("socket.socket", side_effect=AssertionError), patch("subprocess.run", side_effect=AssertionError), \
+                    patch.object(matched, "resume_prefix", side_effect=AssertionError), redirect_stdout(out):
+                self.assertEqual(main(["preview", matched.ID, "--resume", matched.DISPLAY_STOP, *flags]), 0)
+            p = json.loads(out.getvalue())
+            self.assertEqual(p["cases"][0]["label"], "up_ctx98304_in10240_middle_high")
+            self.assertEqual([p[k] for k in ("carried_cases", "max_requests", "retries", "display_wait_seconds",
+                                             "chat_seconds", "queue_seconds")], [11, 19, 0, 120, 180, 7200])
+            self.assertIn("gnome-session-inhibit", p["display_guidance"])
+            self.assertFalse(p["live_enabled"])
+            self.assertEqual("120 seconds" in p["shutdown"], bool(flags))
+
+    def test_long_reasoning_stream_stays_bounded(self):
+        chunk = stream("", done=False, message=dict(role="assistant", content="", thinking="x")).getvalue()
+        data = chunk * 4500 + stream("524479", eval_count=4504, prompt_eval_count=10241).getvalue()
+        result = live.read_answer(io.BytesIO(data), 0, "524479", max_input=10241, max_output=5120)
+        self.assertTrue(result["answer"] and result["thinking"])
+        with self.assertRaisesRegex(ValueError, "Too many stream records"):
+            live.read_answer(io.BytesIO(data), 0, max_output=2048)
+        with self.assertRaisesRegex(ValueError, "Too many stream records"):
+            live.read_answer(io.BytesIO(chunk * 10241), 0, max_output=5120)
 
     def test_journal_scope_two_contexts_and_optional_draft(self):
         lines = messages()
@@ -113,6 +178,204 @@ class MatchedQueue(LookupFixture):
         self.assertEqual(main(["review", matched.ID]), 2)
         with self.assertRaisesRegex(RuntimeError, "already exists"):
             live.run(part=matched.ID)
+
+    def reviewed_stop(self):
+        self.replies[4].update(eval_count=2048, done_reason="length", answer="")
+        with self.assertRaisesRegex(RuntimeError, "Output limit reached .*no visible answer"):
+            live.run(part=matched.ID)
+        self.assertEqual(self.summary()["release"], "verified")
+        path = self.s.store.path.rename(self.s.store.root / matched.REVIEWED_STOP)
+        self.enterContext(patch.object(matched, "STOP_DIGEST", matched.occupancy.evidence_digest(path)))
+        self.fresh_supervisor()
+        return path
+
+    def fresh_supervisor(self):
+        self.sent.clear()
+        self.bodies.clear()
+        self.inventory.reset_mock()
+        self.settings.reset_mock()
+        self.replies = {n: dict(prompt_eval_count=10241) for n in range(1, 41)}
+        fresh = type(self.s)()
+        fresh.ctx = self.s.ctx
+        self.s = live.Supervisor.return_value = fresh
+
+    def second_stop(self):
+        self.reviewed_stop()
+        self.replies[1].update(eval_count=5120, done_reason="length", answer="")
+        with self.assertRaisesRegex(RuntimeError, "Output limit reached .*5120 tokens"):
+            live.run(part=matched.ID, resume=matched.REVIEWED_STOP)
+        path = self.s.store.path.rename(self.s.store.root / matched.SECOND_STOP)
+        self.enterContext(patch.object(matched, "SECOND_DIGEST", matched.occupancy.evidence_digest(path)))
+        self.fresh_supervisor()
+        return path
+
+    def display_stop(self):
+        self.second_stop()
+
+        def display():
+            if len(self.sent) == 8:
+                raise live.paging.InactiveDisplay("Wake the display")
+            return {"0x744c": 0, "0x164e": 1}
+
+        with patch.object(live.paging, "display_outputs", side_effect=display):
+            with self.assertRaisesRegex(TimeoutError, "Display wake deadline before up_ctx98304_in10240_middle_high"):
+                live.run(part=matched.ID, resume=matched.SECOND_STOP)
+        self.assertEqual(self.summary()["release"], "verified")
+        self.assertEqual(len(self.sent), 8)
+        path = self.s.store.path.rename(self.s.store.root / matched.DISPLAY_STOP)
+        self.enterContext(patch.object(matched, "DISPLAY_DIGEST", matched.occupancy.evidence_digest(path)))
+        self.fresh_supervisor()
+        return path
+
+    def test_display_resume_finishes_remaining_19_once_and_reviews_30(self):
+        path = self.display_stop()
+        self.assertEqual(main(["review", matched.ID]), 2)
+        shutdown = Mock()
+        args = ["run", matched.ID, "--resume", matched.DISPLAY_STOP, "--sleep"]
+        with patch.object(live, "run_queue", side_effect=lambda parts, **kw: queue.run_queue(
+                parts, shutdown=shutdown, **kw)):
+            self.assertEqual(main(args), 0)
+            data = self.summary()
+            self.assertEqual(main(args), 2)
+        shutdown.assert_called_once_with()
+        self.assertEqual(self.bodies, [c["request"] for c in matched.plan(resume=matched.SECOND_STOP)["cases"][8:]])
+        self.assertEqual(data["resumed_at_case"], "up_ctx98304_in10240_middle_high")
+        self.assertEqual(data["carried_cases"], 11)
+        self.assertEqual(data["attempted_this_run"], 19)
+        self.assertEqual(data["result"]["passed"], 30)
+        self.assertEqual(data["result"]["verified_pairs"], 15)
+        self.assertFalse(data["result"]["original_four_effort_complete"])
+        self.assertEqual(matched.occupancy.evidence_digest(path), matched.DISPLAY_DIGEST)
+        self.assertEqual(main(["review", matched.ID]), 0)
+        (path / "samples.jsonl").write_text("changed")
+        self.assertEqual(main(["review", matched.ID]), 2)
+
+    def test_display_resume_refuses_changed_history_or_hidden_dispatch(self):
+        path = self.display_stop()
+        (path / "up_ctx98304_in10240_middle_high_dispatch.json").write_text("{}")
+        with self.assertRaisesRegex(RuntimeError, "Missing or changed"):
+            live.run(part=matched.ID, resume=matched.DISPLAY_STOP)
+        with patch.object(matched, "DISPLAY_DIGEST", matched.occupancy.evidence_digest(path)):
+            with self.assertRaisesRegex(RuntimeError, "Expected the reviewed display timeout"):
+                live.run(part=matched.ID, resume=matched.DISPLAY_STOP)
+        self.inventory.assert_not_called()
+        self.assertFalse(self.sent)
+
+    def test_display_resume_requires_awake_igpu_and_preserves_new_stop(self):
+        self.display_stop()
+        with patch.object(live.paging, "display_outputs", side_effect=live.paging.InactiveDisplay("inactive")):
+            with self.assertRaises(live.paging.InactiveDisplay):
+                live.run(part=matched.ID, resume=matched.DISPLAY_STOP)
+        self.assertFalse(self.sent)
+        self.fresh_supervisor()
+        self.replies[1]["answer"] = "0"
+        with self.assertRaisesRegex(RuntimeError, "Incorrect"):
+            live.run(part=matched.ID, resume=matched.DISPLAY_STOP)
+        self.assertEqual(self.summary()["result"]["passed"], 11)
+        self.assertEqual(self.summary()["release"], "verified")
+        self.assertEqual(main(["review", matched.ID]), 2)
+        with self.assertRaisesRegex(RuntimeError, "Resume requires"):
+            live.run(part=matched.ID, resume=matched.DISPLAY_STOP)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_three_effort_only_resume_and_review(self):
+        parent = self.second_stop()
+        self.assertEqual(main(["review", matched.ID]), 2)
+        shutdown = Mock()
+        args = ["run", matched.ID, "--resume", matched.SECOND_STOP, "--sleep"]
+        with patch.object(live, "run_queue", side_effect=lambda parts, **kw: queue.run_queue(
+                parts, shutdown=shutdown, **kw)):
+            self.assertEqual(main(args), 0)
+            data = self.summary()
+            self.assertEqual(main(args), 2)
+        shutdown.assert_called_once_with()
+        self.assertEqual(self.bodies, [s["request"] for s in matched.plan(resume=matched.SECOND_STOP)["cases"]])
+        self.assertEqual(self.settings.call_count, 27)
+        self.assertEqual(data["result"], dict(planned=30, attempted=30, passed=30, exact_answers=30,
+                         verified_pairs=15, efforts=["low", "medium", "high"], xhigh_failed_attempts=2,
+                         original_four_effort_complete=False))
+        self.assertTrue(data["passed"])
+        self.assertEqual(matched.occupancy.evidence_digest(parent), matched.SECOND_DIGEST)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["review", matched.ID]), 0)
+        self.assertIn("high 131072", out.getvalue())
+        self.assertNotIn("xhigh 131072", out.getvalue())
+        (parent.parent / matched.REVIEWED_STOP / "samples.jsonl").write_text("changed")
+        self.assertEqual(main(["review", matched.ID]), 2)
+
+    def test_missing_or_changed_second_stop_blocks_admission(self):
+        parent = self.second_stop()
+        with self.assertRaisesRegex(RuntimeError, "Resume requires"):
+            live.run(part=matched.ID, resume=matched.REVIEWED_STOP)
+        (parent / "result.json").write_text("{}")
+        with self.assertRaisesRegex(RuntimeError, "Missing or changed"):
+            live.run(part=matched.ID, resume=matched.SECOND_STOP)
+        self.inventory.assert_not_called()
+        self.assertFalse(self.sent)
+
+    def test_length_stop_still_fatal_for_remaining_efforts(self):
+        self.second_stop()
+        self.replies[1].update(eval_count=2048, done_reason="length", answer="")
+        with self.assertRaisesRegex(RuntimeError, "Output limit reached"):
+            live.run(part=matched.ID, resume=matched.SECOND_STOP)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.summary()["release"], "verified")
+        self.assertFalse(self.summary()["passed"])
+        self.assertEqual(main(["review", matched.ID]), 2)
+
+    def test_resume_only_remaining_calls_and_review_all_pairs(self):
+        parent = self.reviewed_stop()
+        self.assertEqual(main(["review", matched.ID]), 2)
+        self.replies[1]["eval_count"] = 4500
+        shutdown = Mock()
+        args = ["run", matched.ID, "--resume", matched.REVIEWED_STOP, "--sleep"]
+        with patch.object(live, "run_queue", side_effect=lambda parts, **kw: queue.run_queue(
+                parts, shutdown=shutdown, **kw)):
+            self.assertEqual(main(args), 0)
+            data = self.summary()
+            path = self.s.store.path
+            self.assertEqual(main(args), 2)
+        shutdown.assert_called_once_with()
+        self.assertEqual(self.bodies, [s["request"] for s in matched.plan(resume=matched.REVIEWED_STOP)["cases"]])
+        self.assertEqual(len(list(path.glob("*_dispatch.json"))), 37)
+        self.assertEqual(self.settings.call_count, 37)
+        self.assertEqual(data["carried_cases"], 3)
+        self.assertEqual(data["attempted_this_run"], 37)
+        self.assertEqual(data["result"], dict(planned=40, attempted=40, passed=40, exact_answers=40, verified_pairs=20))
+        self.assertEqual(matched.occupancy.evidence_digest(parent), matched.STOP_DIGEST)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["review", matched.ID]), 0)
+        self.assertIn("low 131072", out.getvalue())
+        data["carried_cases"] = 4
+        (path / "result.json").write_text(json.dumps(data))
+        self.assertEqual(main(["review", matched.ID]), 2)
+
+    def test_changed_stop_refused_before_admission_or_shutdown(self):
+        parent = self.reviewed_stop()
+        (parent / "samples.jsonl").write_text("changed")
+        shutdown = Mock()
+        with patch.object(live, "run_queue", side_effect=lambda parts, **kw: queue.run_queue(
+                parts, shutdown=shutdown, **kw)):
+            self.assertEqual(main(["run", matched.ID, "--resume", matched.REVIEWED_STOP, "--sleep"]), 2)
+        self.inventory.assert_not_called()
+        shutdown.assert_not_called()
+        self.assertFalse(self.sent)
+
+    def test_second_length_stop_verifies_release_and_blocks_retry(self):
+        self.reviewed_stop()
+        self.replies[1].update(eval_count=5120, done_reason="length", answer="")
+        with self.assertRaisesRegex(RuntimeError, "Output limit reached .*5120 tokens"):
+            live.run(part=matched.ID, resume=matched.REVIEWED_STOP)
+        data = self.summary()
+        self.assertEqual(data["release"], "verified")
+        self.assertEqual(data["result"]["passed"], 3)
+        self.assertFalse(data["passed"])
+        self.assertEqual(main(["review", matched.ID]), 2)
+        with self.assertRaisesRegex(RuntimeError, "Resume requires"):
+            live.run(part=matched.ID, resume=matched.REVIEWED_STOP)
+        self.assertEqual(len(self.sent), 1)
 
     def test_effective_batch_drift_preserves_correct_answer_and_release(self):
         def drift(*args):
@@ -194,7 +457,7 @@ class MatchedQueue(LookupFixture):
         self.inventory.assert_not_called()
         shutdown.assert_not_called()
         self.assertFalse(self.sent)
-        with self.assertRaisesRegex(ValueError, "Only occupancy"):
+        with self.assertRaisesRegex(ValueError, "Only the reviewed matched-window"):
             live.run(part=matched.ID, resume=matched.PASS)
 
 
