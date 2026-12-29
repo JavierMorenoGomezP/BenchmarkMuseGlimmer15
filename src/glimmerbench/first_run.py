@@ -15,13 +15,15 @@ from . import phase00p02_live_guards as guard
 from . import phase01p01_first_load as first
 from . import phase01p01a_post_reboot as repeat
 from . import phase03p01_allocation as allocation
+from . import cold_cases, phase03p02_occupancy as occupancy
 from .queue import run_queue
 from . import paging, policy, phase02p01_reuse as reuse
 
-PAGING_MONITORED = (*paging.IDS, reuse.ID, allocation.ID)
+COLD_SERIES = (allocation.ID, occupancy.ID)
+PAGING_MONITORED = (*paging.IDS, reuse.ID, *COLD_SERIES)
 
 
-def read_answer(response, started, expected="12"):
+def read_answer(response, started, expected="12", *, max_input=512, max_output=first.MAX_OUTPUT):
     visible = ""
     tools = thinking = False
     first_visible = None
@@ -65,7 +67,8 @@ def read_answer(response, started, expected="12"):
         metrics[label+"_reported_tps"] = n*1e9/ns if n is not None and ns else None
     load = metrics["load_duration"]
     integer = visible.strip()
-    return dict(answer=first.answer_passes(visible, final, tool_calls=tools, expected=expected),
+    return dict(answer=first.answer_passes(visible, final, tool_calls=tools, expected=expected,
+                                           max_input=max_input, max_output=max_output),
                 visible_integer=integer if len(integer) <= 16 and integer.isdecimal() else None,
                 normal_stop=final.get("done_reason") == "stop", metrics=metrics, thinking=thinking,
                 first_visible_seconds=first_visible, request_seconds=time.monotonic()-started,
@@ -73,7 +76,7 @@ def read_answer(response, started, expected="12"):
                 visible_tokens=counter("visible_token_count"), cached_prompt_tokens=counter("prompt_cached_count"))
 
 
-def request(pipe, parent, body, expected="12"):
+def request(pipe, parent, body, expected="12", max_input=512):
     guard.child_guard(parent)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -90,7 +93,8 @@ def request(pipe, parent, body, expected="12"):
             if response.status != 200:
                 raise RuntimeError(f"Ollama returned HTTP {response.status}")
             try:
-                result = read_answer(response, started, expected)
+                result = read_answer(response, started, expected, max_input=max_input,
+                                     max_output=body["options"]["num_predict"])
             except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError) as exc:
                 pipe.send(("error", "Interrupted or invalid stream: " + type(exc).__name__))
                 return
@@ -167,9 +171,9 @@ class Supervisor:
 
     def evaluate(self, obs, peer=None):
         if self.active_case is not None:
-            allocation.observe(self.active_case, obs)
+            cold_cases.observe(self.active_case, obs)
         return guard.evaluate(obs, self.base, self.kernel, peer, self.streaks,
-                              context=self.expected_context, monitor_power=self.plan["id"] == allocation.ID)
+                              context=self.expected_context, monitor_power=self.plan["id"] in COLD_SERIES)
 
     @contextmanager
     def locked(self):
@@ -190,9 +194,11 @@ class Supervisor:
         if self.plan["id"] == repeat.ID:
             repeat.check_predecessor(self.store.root.parent / first.ID,
                                      Path("/proc/sys/kernel/random/boot_id").read_text().strip())
-        if self.plan["id"] in (paging.IGPU_IDLE, paging.IGPU_LOAD, reuse.ID, allocation.ID):
+        if self.plan["id"] in (paging.IGPU_IDLE, paging.IGPU_LOAD, reuse.ID, *COLD_SERIES):
             self.plan["enabled_outputs"] = paging.display_outputs()
-        if self.plan["id"] == allocation.ID:
+        if self.plan["id"] == occupancy.ID:
+            self.plan["reviewed_input"] = occupancy.prerequisite(self.store.root.parent)
+        elif self.plan["id"] == allocation.ID:
             self.plan["reviewed_input"] = allocation.prerequisite(self.store.root.parent)
         elif self.plan["id"] == reuse.ID:
             self.plan["reviewed_input"] = reuse.prerequisite(self.store.root.parent)
@@ -281,10 +287,14 @@ class Supervisor:
         import inspect
         def fingerprint(s):
             return hashlib.sha256(s.encode()).hexdigest()
+        prompt_hash = fingerprint(first.PROMPT)
+        scorer = inspect.getsource(first.answer_passes)
+        if self.plan["id"] == occupancy.ID:
+            prompt_hash = fingerprint(json.dumps(self.plan["cases"], sort_keys=True))
+            scorer += inspect.getsource(occupancy.input_verified)
         self.store.start(dict(ollama_cgroup=getattr(self,"initial_cgroup",None), plan=self.plan, inventory=self.inventory, baseline=self.base, admission_samples=self.baseline_samples,
                               boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
-                              prompt_sha256=fingerprint(first.PROMPT),
-                              scorer_sha256=fingerprint(inspect.getsource(first.answer_passes))))
+                              prompt_sha256=prompt_hash, scorer_sha256=fingerprint(scorer)))
         print(f"Started {self.store.path}", flush=True)
 
     def execute(self, part):
@@ -299,8 +309,8 @@ class Supervisor:
                         raise RuntimeError("Idle control resource or occupancy change")
                 self.result = {"idle_seconds": self.last_sample-start}
                 return
-            if part == allocation.ID:
-                allocation.execute(self)
+            if part in COLD_SERIES:
+                cold_cases.execute(self)
             elif part == reuse.ID:
                 self.execute_reuse()
             else:
@@ -371,6 +381,8 @@ class Supervisor:
         worker_args = (child, os.getpid(), body)
         if label:
             worker_args += (expected,)
+        if self.plan["id"] == occupancy.ID:
+            worker_args += (self.plan["max_evaluated_input"],)
         self.worker = self.ctx.Process(target=request, args=worker_args)
         self.worker.start()
         child.close()
@@ -386,7 +398,11 @@ class Supervisor:
             reuse.require_resident(obs, self.resident_worker)
         if issues or (not warm and not guard.recovered(obs, self.base)):
             raise RuntimeError("Idle baseline changed before dispatch")
-        self.store.write(f"{label}_dispatch" if label else "dispatch", {"max_requests":1, "monotonic":time.monotonic()})
+        dispatch = {"max_requests": 1, "monotonic": time.monotonic()}
+        if self.plan["id"] == occupancy.ID:
+            dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
+                            repeat_of=self.active_case["repeat_of"], requested_context=self.expected_context)
+        self.store.write(f"{label}_dispatch" if label else "dispatch", dispatch)
         if time.monotonic() >= end:
             raise TimeoutError("Dispatch deadline")
         if not self.monitor.is_alive() or time.monotonic() - self.last_sample >= 4:
@@ -462,7 +478,7 @@ class Supervisor:
         while time.monotonic() < end:
             obs = self.snapshot(end)
             issues = self.evaluate(obs)
-            if self.plan["id"] in (reuse.ID, allocation.ID):
+            if self.plan["id"] in (reuse.ID, *COLD_SERIES):
                 self.track_resident(obs, releasing=True)
             else:
                 self.observe_load(obs)
@@ -480,12 +496,18 @@ class Supervisor:
         self.stop_child(self.monitor)
         summary = dict(status=status, release=release, error=self.error, cleanup_error=self.cleanup_error,
                        observed_backend=None, effective_kv=None, active_projector=None, active_draft=None)
-        if self.plan["id"] == allocation.ID:
+        if self.plan["id"] in COLD_SERIES:
             complete = len(self.case_results) == len(self.plan["cases"])
             hardware = complete and all(c["hardware"] for c in self.case_results)
             answer = complete and all(c["answer"] for c in self.case_results)
-            passing = [c["requested_context"] for c in self.case_results if c["passed"]]
-            self.result = {"answer": answer, "last_passing_context": max(passing, default=None)}
+            if self.plan["id"] == occupancy.ID:
+                self.result = occupancy.summary(self.case_results, self.plan["max_requests"])
+                summary["matched_efforts"] = occupancy.comparisons(self.case_results)
+                summary.update(input_verified=complete and all(c["input_verified"] for c in self.case_results),
+                               headroom=complete and all(c["headroom"] for c in self.case_results))
+            else:
+                passing = [c["requested_context"] for c in self.case_results if c["passed"]]
+                self.result = {"answer": answer, "last_passing_context": max(passing, default=None)}
             summary.update(answer=answer, cases=self.case_results)
         elif self.plan["id"] == reuse.ID:
             complete = len(self.case_results) == len(self.plan["cases"])
@@ -504,17 +526,25 @@ class Supervisor:
             hardware = bool(self.result.get("normal_stop") and self.loaded and self.gpu_activity and not self.error)
             answer = self.result.get("answer", False)
         self.passed = hardware and answer and release == "verified" and status == "completed"
+        if self.plan["id"] == occupancy.ID:
+            self.passed = self.passed and summary["input_verified"] and summary["headroom"]
         summary.update(hardware=hardware, result=self.result, passed=self.passed)
         if self.plan["id"] in PAGING_MONITORED:
             summary["paging_delta_at_stop"] = getattr(self, "paging_at_stop", None)
             summary["paging_delta_at_last_sample"] = getattr(self, "paging_delta", None)
         self.store.write("result", summary)
-        print(json.dumps(summary), flush=True)
+        terminal = summary
+        if self.plan["id"] == occupancy.ID:
+            terminal = {k: v for k, v in summary.items() if k not in ("cases", "matched_efforts")}
+        print(json.dumps(terminal), flush=True)
 
 
 def run(sleep=False, part=first.ID):
     s = Supervisor()
-    if part == allocation.ID:
+    if part == occupancy.ID:
+        s.plan = occupancy.plan(sleep)
+        s.store = guard.Evidence(guard.ROOT.parent / part)
+    elif part == allocation.ID:
         s.plan = allocation.plan(sleep)
         s.store = guard.Evidence(guard.ROOT.parent / part)
     elif part == reuse.ID:

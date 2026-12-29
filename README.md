@@ -12,13 +12,13 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase03p01_allocation
-python3 -m glimmerbench preview phase03p01_allocation --sleep
+python3 -m glimmerbench preview phase03p02_occupancy
+python3 -m glimmerbench preview phase03p02_occupancy --sleep
 ```
 
-## Next live test
+## Latest result
 
-[Order 05](docs/state.md#owner-commands) checks allocation at 8,192 and conditionally 16,384 tokens with the same small cold prompt. The 16K call requires a passing 8K result, verified release, more than 4 GiB of minimum free VRAM and monitored cooling. Allow up to 12 minutes for the queue. Use the owner commands for preflight, execution, optional power-off and review. Long-input quality remains untested.
+Both 8K and 16K allocation cases passed with verified release. Minimum free VRAM was 4.77 and 4.74 GiB respectively, using only 185 prompt tokens each. The next queue tests actual inputs in 16K and 32K windows, with low, medium, high and xhigh on matched prompts. It requires more than 3 GiB of sampled free VRAM for each case. See the [owner commands](docs/state.md#owner-commands) and [experiment register](docs/experiments.md) for the limits and later work.
 
 LocalAIProg is the separate editor named in the [project brief](docs/first-session.md). Its proposed Glimmer settings are recorded in [the reference index](REFERENCES.md). It shares the GPU with the benchmark. See [sharing client locks](docs/protocol.md#sharing-client-locks) for separate Linux accounts.
 

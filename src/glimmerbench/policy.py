@@ -28,3 +28,8 @@ def cooling_decision(seconds, required):
     if seconds == 120:
         return "continue" if hottest <= 70 else "stop"
     return "continue" if hottest < 60 else "wait"
+
+
+# New workload advancement policy. The completed cold-allocation-v1 protocol
+# retains its original 4 GiB criterion to keep historical previews reproducible.
+ADVANCE_FREE_VRAM_BYTES = 3 * 1024**3

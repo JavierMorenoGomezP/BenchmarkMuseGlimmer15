@@ -1,12 +1,33 @@
 # Session handoff · 2026-12-29
 
-**Next action** — After fresh preflight and boot review, the owner can run `phase03p01_allocation` once. The existing reuse queue is complete. Larger inputs remain deferred until allocation results are reviewed.
+**Next action** — Review the offline preview and fresh desktop preflight, then run `phase03p02_occupancy` once if clear. See [owner commands](#owner-commands). Order 05 is complete.
+
+## 06 · Offline qualification
+
+All 96 standard-library tests passed, including 16 for the new queue. Both preview modes passed. The pinned control, load, reuse and allocation evidence verified locally. No new live measurements. The [protocol](protocol.md#06--input-occupancy-and-effort) now requires **>3 GiB** minimum sampled free VRAM for each new case. The warning and immediate stop remain at ≤3 and ≤2 GiB. No hardware controls changed.
+
+The queue compares low, medium, high and xhigh on matched middle lookups at about 2K and 10K actual input in both 16K and 32K contexts. It also checks lookup position, 6K and 20K input and three independent repeat loads. The local vocabulary estimate was within three tokens of each target. Only runtime counts qualify. One failure stops later cases, including 32K if 16K fails. Larger windows and sustained active sessions remain separate proposals.
+
+## 05 · Cold allocation · 2026-12-29 11:02 UTC
+
+Owner run `phase03p01_allocation/05058edd41d9442d86af2cf23a25abad` passed. Both per-case files match the queue summary. Both calls started with no model resident, used 185 prompt tokens and generated 72 tokens with low reasoning and a 512-token cap. Each returned exactly 12 and released independently.
+
+| Requested and observed context | Load / total seconds | Reported prompt / generation tokens per second | Peak used / minimum free VRAM (GiB) | Peak power |
+|---|---|---|---|---|
+| 8,192 | 3.270 / 4.234 | 683.8 / 104.2 | 19.215 / 4.769 | 285 W |
+| 16,384 | 3.281 / 4.241 | 683.2 / 104.9 | 19.245 / 4.740 | 288 W |
+
+Across 39 samples, dedicated VRAM returned to about 0.026 GiB used after each release. Minimum available RAM was 26.29 GiB. No host or service swap-in/out was observed. The service recorded one major page fault over the queue. GPU junction peaked at 64 °C. Both power excursions were isolated single samples above the unchanged 272 W cap. Their duration and cause remain unknown.
+
+Separate evidence from the local Ollama service journal, 11:02:25–11:03:11 UTC, confirms ROCm, target 53/53 and draft 6/6 layers offloaded and DFlash2 accepting 56 of 60 draft tokens in each request. The target used Q4_0 K and V. Its 13 full-context layers grew from 29.26 to 58.51 MiB of GPU KV buffers. The other 39 layers used the same 32.93 MiB sliding-window buffer in both cases. The draft used a 60 MiB F16 sliding-window buffer. These observations supplement the null backend fields in the saved result. Buffer sizes alone do not account for all GPU memory.
+
+The approximately 30 MiB difference in sampled peak usage concerns short prompts only. The original 4 GiB rule checked whether to attempt 16K after 8K. It did not reserve VRAM. It added 1 GiB above the general warning threshold, with no measured requirement for that extra amount. Both cases exceeded it. Order 06 adopts the lower threshold above and preserves the historical allocation rule.
 
 ## FIX-20261229-05 · Allocation preview and power review
 
 Reviewed the dedicated GPU samples around cold loading in the two successful 4K runs. In 03e the three successive readings were 59, 279 and 65 W. In 04 they were 39, 286 and 66 W. Each trace had one reading above the unchanged 272 W configured cap. These samples do not establish duration or cause. Keep the cap and existing protections unchanged. For order 05, log each excursion and stop on three consecutive readings above the configured cap. The [allocation protocol](protocol.md#05--cold-context-allocation) defines the advancement rule.
 
-All 80 offline tests passed, including 16 allocation tests. Both CLI preview modes passed. The pinned control, cold and reuse evidence was verified locally. No 8K or 16K measurement exists yet.
+All 80 offline tests passed, including 16 allocation tests. Both CLI preview modes passed. The pinned control, cold and reuse evidence was verified locally. This offline qualification preceded the owner run above.
 
 ## 04 · Resident reuse · 2026-12-29 10:43 UTC
 
@@ -49,7 +70,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Run the offline commands in one shell. The previews never send requests or initiate power-off.
+These commands preview the next queue offline. Previewing with the power-off flag has no side effects.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -57,8 +78,8 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase03p01_allocation
-python3 -m glimmerbench preview phase03p01_allocation --sleep
+python3 -m glimmerbench preview phase03p02_occupancy
+python3 -m glimmerbench preview phase03p02_occupancy --sleep
 ```
 
 On the desktop, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
@@ -74,33 +95,32 @@ done
 python3 -m glimmerbench preflight --wake-gpu
 ```
 
-### Choose one live command after clear admission
+### Run once after a clean preflight
 
-The ordinary command leaves the PC on.
-
-```bash
-python3 -m glimmerbench run phase03p01_allocation
-```
-
-Alternatively, request normal power-off after cleanup and one visible 120-second countdown.
+Choose **one** command. The first leaves the PC on.
 
 ```bash
-python3 -m glimmerbench run phase03p01_allocation --sleep
+python3 -m glimmerbench run phase03p02_occupancy
 ```
 
-Expect 3–8 minutes, at most two chats, 180 s each and 720 s total before any countdown. Ctrl+C during execution pauses and starts cleanup. If you selected power-off, Ctrl+C **during the countdown** cancels it. Each cold case has a 45 s release window within the queue limit. No explicit unload or automatic retry.
+Alternatively, request normal power-off after terminal handling and one visible 120-second countdown.
 
-### Review the completed run
+```bash
+python3 -m glimmerbench run phase03p02_occupancy --sleep
+```
+
+Expect 25–55 minutes, at most 36 chats, 180 s each and 90 minutes total before any countdown. Ctrl+C during execution pauses and starts cleanup. If you selected power-off, Ctrl+C **during the countdown** cancels it. Each cold case has a 45 s release window within the queue limit. No explicit unload or automatic retry.
+
+### Review offline
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
-for result in .local/runs/phase03p01_allocation/*/result.json; do
-  python3 -m json.tool < "$result"
-done
-ls -l .local/runs/phase03p01_allocation/*/
+export PYTHONPATH="$PWD/src"
+python3 -m glimmerbench review phase03p02_occupancy
+python3 -m json.tool .local/runs/phase03p02_occupancy/*/result.json
 ```
 
-Check `hardware`, `answer`, `release`, and the ordered `cases`. Compare requested and observed context, minimum free VRAM in bytes, power peaks, over-cap counts, load times and the last passing context. If 8K has ≤4 GiB free at any sample, 16K is skipped. Read the individual case files even when the overall queue stops. A missing terminal file, a stop or unverified release requires recovery review using the dispatch, per-case and sample files. Preserve the directory. See [protocol](protocol.md) for all thresholds.
+Check the achieved input sizes, individual scores, minimum free VRAM and peak power before interpreting paired differences. Review exits with code 2 for an unsuccessful queue or missing/inconsistent evidence. If interrupted, inspect the last dispatch, response, per-case result and samples under `.local/runs/phase03p02_occupancy/`. Preserve everything and review recovery before further testing. See the [experiment register](experiments.md) for subsequent decisions.
 
 ## Earlier cold attempts
 

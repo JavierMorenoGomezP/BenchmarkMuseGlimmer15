@@ -34,8 +34,8 @@ def plan(sleep=False):
     }
 
 
-def answer_passes(visible, final, *, tool_calls=False, expected="12"):
-    """The future stream reader supplies accumulated visible content and the final record."""
+def answer_passes(visible, final, *, tool_calls=False, expected="12", max_input=512, max_output=MAX_OUTPUT):
+    """Require a complete exact integer within the selected fixture budgets."""
     if not isinstance(final, dict):
         return False
     count = final.get("eval_count")
@@ -43,6 +43,6 @@ def answer_passes(visible, final, *, tool_calls=False, expected="12"):
     return (final.get("model") == profile()["tag"] and final.get("done") is True
             and final.get("done_reason") == "stop" and not final.get("error")
             and not final.get("truncated")
-            and type(prompt) is int and 0 < prompt <= 512
-            and type(count) is int and 0 < count < MAX_OUTPUT
+            and type(prompt) is int and 0 < prompt <= max_input
+            and type(count) is int and 0 < count < max_output
             and not tool_calls and isinstance(visible, str) and visible.strip() == expected)
