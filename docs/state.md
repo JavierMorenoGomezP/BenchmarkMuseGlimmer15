@@ -1,16 +1,112 @@
-# Session handoff · 2026-12-28
+# Session handoff · 2026-12-29
 
-**Latest result:** 03c (36d2d738) dispatched one cold request on the previous boot. At the stop the host recorded +5 swap-in and +5,293 swap-out pages, Ollama recorded +0 and +62 respectively and 32 major faults. No scored answer; release unverified. A later invocation was refused before dispatch because the one-shot run directory already existed. Both the previous kernel and service fault screens were clean on review.
+**Next action** — After fresh preflight and boot review, the owner can run `phase03p01_allocation` once. The existing reuse queue is complete. Larger inputs remain deferred until allocation results are reviewed.
 
-**Next action:** repeat the paired control and cold test on the current boot, where DRM reports one enabled HDMI output on the iGPU and none on the RX 7900 XTX. Preflight returned zero blockers after review of the isolated iGPU startup display event. Compare results with 03b/03c; reboot and background workload also changed. The display move alone cannot be identified as the cause. The new IDs preserve all original attempts.
+## FIX-20261229-05 · Allocation preview and power review
+
+Reviewed the dedicated GPU samples around cold loading in the two successful 4K runs. In 03e the three successive readings were 59, 279 and 65 W. In 04 they were 39, 286 and 66 W. Each trace had one reading above the unchanged 272 W configured cap. These samples do not establish duration or cause. Keep the cap and existing protections unchanged. For order 05, log each excursion and stop on three consecutive readings above the configured cap. The [allocation protocol](protocol.md#05--cold-context-allocation) defines the advancement rule.
+
+All 80 offline tests passed, including 16 allocation tests. Both CLI preview modes passed. The pinned control, cold and reuse evidence was verified locally. No 8K or 16K measurement exists yet.
+
+## 04 · Resident reuse · 2026-12-29 10:43 UTC
+
+Owner-run `phase02p01_reuse/3f42f745cc7248b484cceb7e13d658a7` passed hardware, 3/3 exact answers and verified release. Each per-case file matches the summary. Three fresh chats used automatic placement, 4,096 context, low reasoning, 512 output, seed 7900 and temperature 0. Each reported 185 prompt tokens. Latencies exclude admission, cooling and cleanup.
+
+| Case | Expected / observed | Load | First visible | Total | Generated tokens | Reported prompt / generation tokens per second |
+|---|---|---:|---:|---:|---:|---:|
+| Cold range(7) | 12 / 12 | 20.130 s | 21.181 s | 21.182 s | 72 | 657.1 / 94.0 |
+| Identical resident repeat | 12 / 12 | 0.544 ms | 0.626 s | 0.626 s | 72 | 2678.1 / 129.9 |
+| Resident range(9) | 20 / 20 | 0.479 ms | 0.806 s | 0.807 s | 74 | 745.7 / 133.0 |
+
+Loading accounted for 95.0% of the cold request. Retaining the worker saved about 20 s per follow-up. The changed answer rules out a stale 12 in this example. All three showed separate reasoning. Visible token counts, prompt-cache counts, active backend, effective KV format, projector and draft use were unreported. The identical repeat had faster prompt evaluation, but no confirmed cache hit. One short series cannot establish sustained speed, an optimal keep-alive or programming quality.
+
+The 31 admission samples covered 30.006 s. Across 58 subsequent samples, 32 consecutive resident observations had the same worker, digest and 4K context. Free dedicated VRAM reached a minimum of 5.30 GiB and available system RAM 26.77 GiB. Maximum sampled GPU edge/junction/memory temperatures were 40/58/54 °C. Both host and Ollama swap-in/out deltas were zero. Ollama recorded 553 major page faults, 550 by the first resident sample. One dedicated power reading reached 286 W near the end of cold loading. The configured cap read 272 W throughout. The sample alone cannot establish duration or cause. No configured stop fired.
+
+## Desktop preflight · 2026-12-29 10:40 UTC
+
+The refreshed login verified the model package, journal access and the Qwen4 lock. Two blockers remained. The owner’s temporary legacy lock was missing after reboot, and the current kernel had one display event. That preflight preceded the successful 10:43 UTC run.
+
+The current and preceding boots each showed one integrated GPU `optc31_disable_crtc` REG_WAIT timeout, respectively 0.224 s and 0.246 s after iGPU initialization. The current event occurred 7.121 s into boot and met the existing review criteria. Both kernel screens had zero other matches, and both Ollama service screens were clean. The driver timeout remains unexplained. This review applies only to the inspected event. Check for display instability before recording a receipt and repeat the review after any reboot.
+
+## Restored evidence · 2026-12-28
+
+The two original directories are present under `.local/runs/`. The load manifest references the passing control on its own boot. All four cold-load fingerprints match and the three reviewed control files are now pinned as well.
+
+| Experiment | Evidence ID | Observed outcome |
+|---|---|---|
+| 03d · phase01p01d_igpu_idle | 0417ea2d23df43d5a5fee19b2451d45d | 30.008 s idle control passed. Verified release. |
+| 03e · phase01p01e_igpu_load | 3316b89203544e139c5887c30ebae24f | Hardware passed, exact 12, verified release. Load 20.13 s, first visible 21.18 s, total request 21.18 s. |
+
+Both runs show zero observed host and Ollama swap-in/out deltas. The load recorded 507 service major faults. It reported 185 prompt and 72 generated tokens, 665.08 and 93.65 tokens/s respectively, and separate reasoning. Visible tokens and cache count were unreported. The display used the iGPU. Reboot and background load also changed since 03c, so the display move alone cannot explain the difference. One cold answer establishes neither warm latency nor coding reliability.
+
+## FIX-20261229 · Offline qualification
+
+Python 3.14.4 on Ubuntu meets the 3.11 minimum. The CLI and tests run directly from `src` without package installation. All 64 offline tests passed, including 20 for reuse. Both preview modes were checked. These offline checks preceded the owner’s live run.
+
+The owner's 10:19 UTC preflight confirmed the expected loopback service, pinned model metadata and active GPU telemetry. It could not verify package files or read current kernel, recent service or previous kernel journals. The subsequent attempt stopped opening the shared lock before queue start. That refusal produced no dispatch or run directory. The previous evidence boot differs from the current boot.
+
+The benchmark login differs from the Qwen owner. This checkout identifies the client owner in ignored `.local/client-user`. See [sharing client locks](protocol.md#sharing-client-locks). Preflight reports lock access, package permission failures and unavailable prior kernel history. Never use a private substitute or reuse an earlier boot's display review.
+
+## Owner commands
+
+Run the offline commands in one shell. The previews never send requests or initiate power-off.
 
 ```bash
-PYTHONPATH=src python3 -m glimmerbench run phase01p01d_igpu_idle
-# After a passing idle control, on the same boot:
-PYTHONPATH=src python3 -m glimmerbench run phase01p01e_igpu_load
+cd ~/Projects/BenchmarkMuseGlimmer15
+export PYTHONPATH="$PWD/src"
+python3 --version
+python3 -m glimmerbench profile
+python3 -m unittest discover -s tests -v
+python3 -m glimmerbench preview phase03p01_allocation
+python3 -m glimmerbench preview phase03p01_allocation --sleep
 ```
 
-**Previous cold result:** the controlled post-reboot repeat 2b52d86e completed 31 idle samples spanning 30.007 s with stable paging, then failed during cold load. The table uses monotonic offsets from dispatch and differences from the corresponding run baseline. Pages are 4,096 bytes.
+On the desktop, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
+
+```bash
+id -nG
+ls -l /dev/dri/renderD*
+ls -l /usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/muse-glimmer-1.5/latest
+for boot in -1 0; do
+  journalctl -k -b "$boot" -o short-monotonic --grep='Initialized amdgpu|REG_WAIT|GPU reset|ring .*timeout|GPU fault|oom-kill|Out of memory'
+  journalctl -u ollama -b "$boot" -o short-monotonic --grep='level=ERROR|runner process has terminated|truncat.*input'
+done
+python3 -m glimmerbench preflight --wake-gpu
+```
+
+### Choose one live command after clear admission
+
+The ordinary command leaves the PC on.
+
+```bash
+python3 -m glimmerbench run phase03p01_allocation
+```
+
+Alternatively, request normal power-off after cleanup and one visible 120-second countdown.
+
+```bash
+python3 -m glimmerbench run phase03p01_allocation --sleep
+```
+
+Expect 3–8 minutes, at most two chats, 180 s each and 720 s total before any countdown. Ctrl+C during execution pauses and starts cleanup. If you selected power-off, Ctrl+C **during the countdown** cancels it. Each cold case has a 45 s release window within the queue limit. No explicit unload or automatic retry.
+
+### Review the completed run
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+for result in .local/runs/phase03p01_allocation/*/result.json; do
+  python3 -m json.tool < "$result"
+done
+ls -l .local/runs/phase03p01_allocation/*/
+```
+
+Check `hardware`, `answer`, `release`, and the ordered `cases`. Compare requested and observed context, minimum free VRAM in bytes, power peaks, over-cap counts, load times and the last passing context. If 8K has ≤4 GiB free at any sample, 16K is skipped. Read the individual case files even when the overall queue stops. A missing terminal file, a stop or unverified release requires recovery review using the dispatch, per-case and sample files. Preserve the directory. See [protocol](protocol.md) for all thresholds.
+
+## Earlier cold attempts
+
+03c (36d2d738) dispatched one cold request before the display move. At the stop the host recorded +5 swap-in and +5,293 swap-out pages, Ollama recorded +0 and +62 respectively and 32 major faults. There was no scored answer and release was unverified. A later invocation was refused before dispatch because the one-shot run directory already existed. Both the previous kernel and service fault screens were clean on review.
+
+The controlled post-reboot repeat 2b52d86e completed 31 idle samples spanning 30.007 s with stable paging, then failed during cold load. The table uses monotonic offsets from dispatch and differences from the corresponding run baseline. Pages are 4,096 bytes.
 
 | Attempt | First violating sample | Host swap-in / swap-out | Available RAM at stop | Answer / release |
 |---|---:|---|---:|---|
@@ -41,18 +137,3 @@ Recorded a private receipt for this one reviewed journal cursor and boot. The pr
 ## FIX-20261227 · Offline evidence
 
 The standard-library suite passed 16 tests. It exercises metadata schema/build and device mismatches, occupied service/listener, memory/thermal pressure, stale sampling and timeout/cancel decisions, exact terminal answers and truncation, cooling endpoints, and the common queue's 120-second opt-in power-off. Queue tests mock clocks and shutdown, including success, failure, pause, countdown interruption, multi-part completion, pre-start refusal, absent flag and authorization failure. The request preview has no transport. Only the four metadata routes are available in the preflight client.
-
-## Reproduce from Ubuntu
-
-```bash
-cd ~/Projects/BenchmarkMuseGlimmer15
-export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench profile
-python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase01p01_first_load
-python3 -m glimmerbench preview phase01p01_first_load --sleep
-python3 -m glimmerbench preflight
-python3 -m json.tool "$(ls -t .local/preflight/*.json | head -1)"
-```
-
-Local snapshots are ignored by Git. Both cold tests use the same 180-second request, 45-second release and 300-second queue budgets. The command at the top is the currently eligible part.

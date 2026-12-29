@@ -1,6 +1,6 @@
 # How to admit, score and release a request
 
-The first-load CLI enforces fresh admission under both existing client locks, a separate sampler and request process, durable starts and bounded release verification. The offline preview and inventory commands never send chat. Later parts require separate qualification.
+The live CLI enforces fresh admission under all required client locks, a separate sampler and request process, durable starts and bounded release verification. The offline preview and inventory commands never send chat. Later parts require separate qualification.
 
 ## Admission under a common lock
 
@@ -8,6 +8,33 @@ The first-load CLI enforces fresh admission under both existing client locks, a 
 2. Hold an exclusive, nonblocking inference lock from admission through final cleanup and optional countdown. On this desktop LocalAIProg and Qwen4 already use the same inode at the Qwen4 checkout’s `.local/smoke/smoke.lock`. Qwen 3.8 uses `/tmp/ollabench-<uid>.lock`. To interoperate on this installation, acquire the active clients’ existing locks in a fixed order without modifying either checkout. An independent installation can configure its participating clients to share a lock. A new private lock alone leaves a race. Check for independent inference processes, established connections, occupied device and resident models under lock and during the test. Avoid stopping or unloading any foreign client.
 3. Review unresolved attempts and boot changes, including previous-boot kernel and service events after a reboot or unexpected stop. Current-boot GPU/display, kernel, OOM or recent service fault requires review. Preserve the fault record, including REG_WAIT. No inherited waiver. Require readable journals, empty /api/ps, idle dedicated GPU, automatic fan/clocks, verified 272 W cap, stable baseline, zero paging activity over the baseline interval (three samples at 1 Hz), ≥512 MiB disk space and all required sensor labels. A runtime-suspended sensor reading is unknown. A strictly read-only verified render-node wake can supply a fresh awake baseline. No fan, cap, clock or service writes.
 4. Save the selected queue, versioned fixture/scorer hashes, effective settings, seed, build fingerprint, baseline, boot correlation and request bound in an owner-only run directory. Fsync a start event and the containing directory **before** sending bytes. A process kill at each boundary must leave an auditable state. One authorized queue, one chat at a time, zero automatic retries. Explicit resume can skip completed parts only after checking predecessor evidence, version and terminal release. Preserve every failed attempt. Uncertain starts or missing terminal records block a new request pending recovery review.
+
+## Sharing client locks
+
+By default the lock paths use the benchmark login. If another local account owns the participating clients, record its login name as a single line in the benchmark checkout's ignored `.local/client-user`. Use the account that owns the actual LocalAIProg/Qwen4 lock. The runner resolves that account through the system user database and checks the expected UID and regular file type. It opens the owner's Qwen4 and legacy files read-only, rejects symlinks at the lock file and retains coverage of the caller's own legacy and any existing local Qwen4 lock. All acquisitions are exclusive and nonblocking. The monitor and queue still run as the benchmark login.
+
+The client owner can grant directory traversal and read access to these specific lock files. Run the following in the **client owner's** Bash session. Replace the first line with the benchmark login. Traversal allows reaching known paths subject to their own permissions. Check the directory permissions first. This operation does not copy files, grant directory listing rights through the new entry or truncate existing locks. If the owner’s temporary legacy lock disappears after reboot, repeat this setup when the clients are idle.
+
+```bash
+bench_user=BENCHMARK_LOGIN
+(
+  set -euC
+  umask 077
+  id "$bench_user" >/dev/null
+  repo="$HOME/Projects/BenchmarkQwen435BA3b"
+  smoke="$repo/.local/smoke/smoke.lock"
+  legacy="/tmp/ollabench-$(id -u).lock"
+  [[ -f "$smoke" && -O "$smoke" && ! -L "$smoke" ]] || { echo "Check the original Qwen4 lock"; exit 1; }
+  if [[ ! -e "$legacy" && ! -L "$legacy" ]]; then
+    : > "$legacy"
+  fi
+  [[ -f "$legacy" && -O "$legacy" && ! -L "$legacy" ]] || { echo "Check the legacy lock"; exit 1; }
+  setfacl -m "u:$bench_user:--x" "$HOME" "$HOME/Projects" "$repo" "$repo/.local" "$repo/.local/smoke"
+  setfacl -m "u:$bench_user:r--" "$smoke" "$legacy"
+)
+```
+
+Preflight opens the required files without taking locks or creating files. Only live admission may create the caller's own legacy file. It cannot create the other account's locks. Any access failure blocks inference. The benchmark login also needs journal and package access in an ordinary shell. Run the benchmark unprivileged.
 
 ## Reviewing a display startup event
 
@@ -52,7 +79,31 @@ Use the single request printed by `preview phase01p01_first_load`. Cold means ab
 - **Answer:** boundary-v1, exact-integer-v1. After trimming whitespace the only visible content must be `12`. Require normal stop, positive integer prompt count ≤512, positive generation count <512 and no tool calls, errors, prompt truncation or dangling stream. Ignore separate reasoning text for scoring. Preserve whether reasoning consumed the budget. A token limit, malformed terminal record, empty output or disconnect cannot pass.
 - **Release:** 5 s keep-alive expiry, zero explicit unloads. Within 45 s of termination require at least three seconds of consecutively empty residency observations following a verified load, idle device and no competing client, no warning, no new paging or net swap growth, RAM within 1 GiB and free VRAM within 512 MiB of baseline or better. If any observation is missing or residency returns, record release unverified. Keep the three scores separate and require all three before advancing.
 
-Allow 300 s for the entire first queue including cancellation and release. Estimated 1–3 minutes if it passes. Timing limits are design choices. With a future live `--sleep` invocation, finish cleanup handling, finalize evidence and keep the lock for one additional visible 120-second countdown after success, failure or manual pause. Ctrl+C **during the countdown** cancels power-off. A refusal before a durable start never enters the countdown. The common runner invokes normal systemd power-off once and surfaces authorization errors.
+Allow 300 s for the entire first queue including cancellation and release. Estimated 1–3 minutes if it passes. Timing limits are design choices. With a live `--sleep` invocation, finish cleanup handling, finalize evidence and keep the lock for one additional visible 120-second countdown after success, failure or manual pause. Ctrl+C **during the countdown** cancels power-off. A refusal before a durable start never enters the countdown. The common runner invokes normal systemd power-off once and surfaces authorization errors.
+
+## 04 · 4K resident reuse
+
+Verify the exact 03d and 03e evidence files and refuse any additional history under either ID. Their same-boot pairing is historical. Check the current boot afresh, including previous-boot review, iGPU display and zero enabled XTX outputs. Search up to 120 s for 30 continuous idle seconds under all required locks with unchanged host and Ollama cgroup paging counters. The independent watchdog continues through cooling and recovery.
+
+Use `boundary-reuse-v1` and `exact-integer-reuse-v1`. Each request opens a fresh chat with only the user prompt, automatic placement, the profile digest, 4,096 context, ≤512 evaluated input, 512 output, low effort, temperature 0 and seed 7900. The first request uses the original boundary prompt and a three-minute keep-alive. Repeat the same bytes, then replace only `range(7)` with `range(9)` in the prompt and set five-second expiry. Require exact answers **12, 12, 20** under the first-load terminal checks. Fsync a dispatch record before each send and a separate result for each attempted case, including failures. Stop on the first failure or pause. Never replay a partial queue.
+
+Require the intended resident tag, digest, context and a single observed Ollama worker, identified by PID and kernel start time. From the first observed residency, check every sample through both cooling waits, before each warm dispatch and throughout each warm call. Loss or replacement ends the comparison. A short warm call may fit between GPU polls. Require GPU activity during the series and normal, monitored completion of all three requests for the hardware score. A stale but normally terminated answer fails quality independently. Release has its own score.
+
+Allow 180 s per call and 900 s total including admission, cooling, cancellation and release. Reserve five seconds for cancellation and time for natural expiry. Allow 45 s for recovery after the final terminal response. While three-minute expiry may still apply, including an interrupted last stream, allow up to 225 s within the queue limit. Use the same three-second recovery requirement, without sending an unload. A lost monitor, a replacement during release or an expired deadline leaves release unverified. Keep all required locks through terminal handling and the optional single countdown.
+
+Read `cases` in `result.json`. Compare each warm `load_seconds`, `first_visible_seconds` and `request_seconds` with the cold case in this queue. Raw runtime durations are in nanoseconds. The two reported rates divide each runtime count by its corresponding duration. Unknown cache accounting leaves uncached throughput unknown. Only a runtime-reported `prompt_cached_count` supplies `cached_prompt_tokens`. A faster warm call alone cannot establish a cache hit. If load persists or timing is missing, review residency and timing before drawing a conclusion. Even three passes support only this small fixture. Defer allocation until explicit review.
+
+## 05 · Cold context allocation
+
+The `cold-allocation-v1` queue asks whether the service reports the requested window for a short request. It cannot establish effective capacity for large inputs. Require the exact reviewed 03d, 03e and 04 evidence, iGPU display and the same locked 30-second quiet baseline within 120 s. Use one independent watchdog, original paging counters and baseline across both cases. Keep automatic placement, the profile digest, `boundary-v1` prompt, `exact-integer-v1` scorer, low effort, seed 7900, temperature 0, ≤512 prompt tokens, 512 output and 5 s keep-alive. Only `num_ctx` changes.
+
+1. Dispatch a cold 8,192-token request. Require the expected digest, actual resident context, stable worker identity after residency appears, observed GPU activity, normal stop and exact 12. Record the response before cleanup. Allow up to 45 s for natural expiry and verified release under the existing idle, memory, paging and three-second stability checks. Save the outcome even if interrupted.
+2. Require minimum sampled free dedicated VRAM **strictly above 4 GiB** from the pre-dispatch observation through 8K release. A smaller margin can leave 8K individually passing but prohibits 16K. Enforce the full cooling schedule from release with continuous idle checks. Verify display routing again. Reserve at least 180 s for the next request, 5 s for cancellation and 45 s for release.
+3. Only after these checks, run the identical cold case at 16,384. Re-establish context and activity from new samples and verify release separately. Record the same headroom flag at 16K for review. The strict 4 GiB step rule applies to the increase from 8K. A successful allocation alone does not authorize fill testing.
+
+For this phase an observed dedicated power reading above the profile cap counts as a warning. Record the peak and count per case. Three consecutive such readings stop the queue. An active warning blocks admission, advancement and verified idle recovery. A changed configured cap or missing power channel remains an immediate stop. This monitoring choice follows the isolated readings documented in [state](state.md) and makes no assumption about their cause.
+
+The 720-second wall includes admission, both calls, cooling and cleanup. Stop at the first failed gate, with no retry or unload. Keep the last individually passing context in `result.last_passing_context` and review the failed axis before another experiment. The common optional shutdown countdown runs once after terminal handling.
 
 ## Evidence and comparisons
 

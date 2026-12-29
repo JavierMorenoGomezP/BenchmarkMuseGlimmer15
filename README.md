@@ -1,42 +1,26 @@
 # Muse Glimmer 1.5 on a 24 GB Radeon
 
-This benchmark will determine which programming requests the installed Ollama build can answer correctly, how long they take, and when LocalAIProg should split a task. **The instrumented cold request stopped on paging before an answer.** The current profile pins the build and identifies the existing editor preset as a candidate. The next parts repeat the idle and cold measurements with the display on integrated graphics.
+This benchmark will determine which programming requests the installed Ollama build can answer correctly, how long they take, and when LocalAIProg should split a task. The iGPU-display control and one cold 4K integer request passed with verified release. The cold call spent 20.13 of 21.18 seconds loading. With the same worker resident, the repeat took 0.626 s and the changed input took 0.807 s. Both answers were correct and release was verified. The editor preset remains a candidate.
 
 ## From the repository root
 
-Python 3.11+ on Ubuntu. The CLI and tests use the standard library. Run these commands in the same shell.
+Use Ubuntu and Python 3.11 or newer. Running from source needs only the standard library. The package build dependency in `pyproject.toml` is unnecessary for these commands.
 
 ```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
+python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase01p01d_igpu_idle
-python3 -m glimmerbench preview phase01p01d_igpu_idle --sleep
-python3 -m glimmerbench preflight
-```
-
-Preflight reads local metadata, resources and journal fault categories. It prints a unique file path under `.local/preflight/` and returns 2 when it finds blockers. If the idle dedicated GPU is suspended, use `python3 -m glimmerbench preflight --wake-gpu` to briefly wake it for sensor reads. The [journal review procedure](docs/protocol.md#reviewing-a-display-startup-event) covers the isolated integrated-display startup timeout. The command leaves the GPU power policy under system control. To review the most recent report from this checkout:
-
-```bash
-python3 -m json.tool "$(ls -t .local/preflight/*.json | head -1)"
+python3 -m glimmerbench preview phase03p01_allocation
+python3 -m glimmerbench preview phase03p01_allocation --sleep
 ```
 
 ## Next live test
 
-Run the zero-chat control first. It observes 30 seconds of idle activity after admission and checks recovery.
+[Order 05](docs/state.md#owner-commands) checks allocation at 8,192 and conditionally 16,384 tokens with the same small cold prompt. The 16K call requires a passing 8K result, verified release, more than 4 GiB of minimum free VRAM and monitored cooling. Allow up to 12 minutes for the queue. Use the owner commands for preflight, execution, optional power-off and review. Long-input quality remains untested.
 
-```bash
-PYTHONPATH=src python3 -m glimmerbench run phase01p01d_igpu_idle
-```
-
-After a passing control on the same boot, run the instrumented cold comparison. It waits up to 120 s for a continuous 30-second idle window before starting the queue. A pre-start refusal preserves the control and sends zero chat requests.
-
-```bash
-PYTHONPATH=src python3 -m glimmerbench preview phase01p01e_igpu_load
-PYTHONPATH=src python3 -m glimmerbench run phase01p01e_igpu_load
-```
-
-Both commands leave the PC on. Append `--sleep` only for power-off after queue cleanup and one cancellable 120-second countdown. Powering off after the control ends the same-boot comparison. Ctrl+C during execution pauses the queue. Inspect the printed run directory's `result.json` and `samples.jsonl`; a started part cannot be dispatched a second time without review.
+LocalAIProg is the separate editor named in the [project brief](docs/first-session.md). Its proposed Glimmer settings are recorded in [the reference index](REFERENCES.md). It shares the GPU with the benchmark. See [sharing client locks](docs/protocol.md#sharing-client-locks) for separate Linux accounts.
 
 ## Continue the benchmark
 

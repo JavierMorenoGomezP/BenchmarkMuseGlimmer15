@@ -7,7 +7,7 @@ import re
 import subprocess
 from uuid import uuid4
 
-from . import desktop, metadata, display_review
+from . import desktop, metadata, display_review, phase00p02_live_guards as guards
 
 ID = "phase00p01_inventory"
 MANIFEST = Path("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/muse-glimmer-1.5/latest")
@@ -35,7 +35,7 @@ def components(manifest):
 
 def inventory(*, wake_gpu=False):
     data = {"id": ID, "observed_utc": datetime.now(timezone.utc).isoformat(), "live_enabled": False}
-    issues = []
+    issues = guards.lock_access_issues()
     service, checks = desktop.service()
     issues.extend(checks)
     data["service"] = service
@@ -47,6 +47,8 @@ def inventory(*, wake_gpu=False):
             issues.append("Metadata unavailable or malformed (" + type(e).__name__ + ")")
     try:
         data["package_bytes"] = components(MANIFEST)
+    except PermissionError:
+        issues.append("Permission denied reading the Ollama manifest or checking component sizes")
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         issues.append("Cannot verify package manifest")
     try:
@@ -66,11 +68,9 @@ def inventory(*, wake_gpu=False):
         except (OSError, subprocess.TimeoutExpired):
             result = None
         data[section] = result
-        if section == "previous_kernel":
-            continue
         if result is None:
             issues.append(section + " journal visibility needs review")
-        elif any(result.values()):
+        elif section != "previous_kernel" and any(result.values()):
             if section == "current_kernel" and display_review.recorded(display_review.candidate(result)):
                 data["journal_advisory"] = "Reviewed integrated GPU display-init timeout in this boot"
             else:

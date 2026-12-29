@@ -3,6 +3,7 @@ import json
 
 from . import first_run, phase00p02_live_guards as guards
 from . import phase02p01_reuse as reuse, paging, display_review, profile, phase00p01_inventory as preflight
+from . import phase03p01_allocation as allocation
 from .phase01p01_first_load import ID, plan
 from . import phase01p01a_post_reboot as repeat
 
@@ -14,11 +15,11 @@ def main(args=None):
     inventory = cmds.add_parser("preflight", aliases=[preflight.ID], help="read local metadata and write a private snapshot")
     inventory.add_argument("--wake-gpu", action="store_true", help="read suspended GPU sensors using its verified render node")
     cmds.add_parser("record-display-review", help="acknowledge the inspected iGPU startup event for this boot")
-    live = cmds.add_parser("run", help="explicitly start one bounded first-load queue")
-    live.add_argument("part", choices=[ID, repeat.ID, *paging.IDS, reuse.ID])
+    live = cmds.add_parser("run", help="explicitly start one bounded queue", allow_abbrev=False)
+    live.add_argument("part", choices=[ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID])
     live.add_argument("--sleep", action="store_true", help="request power-off after queue cleanup")
     preview = cmds.add_parser("preview", help="print a bounded plan offline")
-    preview.add_argument("part", choices=[guards.ID, ID, repeat.ID, *paging.IDS, reuse.ID])
+    preview.add_argument("part", choices=[guards.ID, ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID])
     preview.add_argument("--sleep", action="store_true", help="preview the optional queue power-off")
     args = cli.parse_args(args)
     if args.action == "run":
@@ -50,6 +51,8 @@ def main(args=None):
         return 2 if report["blockers"] else 0
     if args.action == "profile":
         result = profile()
+    elif args.part == allocation.ID:
+        result = allocation.plan(args.sleep)
     elif args.part == reuse.ID:
         result = reuse.plan(args.sleep)
     elif args.part in paging.IDS:

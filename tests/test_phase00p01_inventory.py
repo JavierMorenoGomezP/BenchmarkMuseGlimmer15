@@ -87,14 +87,19 @@ class Desktop(unittest.TestCase):
         self.assertEqual(len(issues), 2)
 
     def test_no_metadata_without_verified_listener(self):
-        with patch.object(desktop, "service", return_value=({"active":True, "loopback":False}, ["listener"])), \
+        with patch.object(preflight.guards, "lock_access_issues", return_value=["shared lock unavailable"]), \
+             patch.object(desktop, "service", return_value=({"active":True, "loopback":False}, ["listener"])), \
              patch.object(desktop, "sample", return_value=self.sample), \
              patch.object(desktop, "journal", return_value=None), \
-             patch.object(preflight, "components", return_value={}), \
+             patch.object(preflight, "components", side_effect=PermissionError), \
              patch.object(metadata, "inspect", side_effect=AssertionError):
             data = preflight.inventory()
         self.assertFalse(data["live_enabled"])
         self.assertIn("listener", data["blockers"])
+        self.assertIn("shared lock unavailable", data["blockers"])
+        self.assertTrue(any("Permission denied" in item for item in data["blockers"]))
+        for label in ("current_kernel", "recent_service", "previous_kernel"):
+            self.assertIn(label + " journal visibility needs review", data["blockers"])
         self.assertNotIn("model", data)
 
 

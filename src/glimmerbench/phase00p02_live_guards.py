@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import pwd
 import signal
 import stat
 import time
@@ -15,21 +16,83 @@ from . import phase01p01_first_load as first
 
 ID = "phase00p02_live_guards"
 ROOT = Path(".local/runs") / first.ID
+CLIENT_USER = Path(".local/client-user")
+SMOKE = Path("Projects/BenchmarkQwen435BA3b/.local/smoke/smoke.lock")
+LEGACY_DIR = Path("/tmp")
+
+
+def client_owner():
+    try:
+        account = CLIENT_USER.read_text().strip()
+    except FileNotFoundError:
+        return os.getuid(), Path.home()
+    try:
+        user = pwd.getpwnam(account)
+    except (KeyError, ValueError):
+        raise RuntimeError(f"Unknown shared lock owner in {CLIENT_USER}") from None
+    return user.pw_uid, Path(user.pw_dir)
+
+
+def lock_files(qwen=None, legacy=None):
+    """Resolve participating clients by account, never by an arbitrary fallback file."""
+    uid = os.getuid()
+    owner, home = client_owner() if qwen is None else (uid, Path.home())
+    yield qwen or home / SMOKE, owner, False
+    if owner != uid:
+        # Keep the caller's own client coverage if it also has a Qwen4 installation.
+        local = Path.home() / SMOKE
+        try:
+            local.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            yield local, uid, False
+        yield LEGACY_DIR / f"ollabench-{owner}.lock", owner, False
+    yield legacy or LEGACY_DIR / f"ollabench-{uid}.lock", uid, True
+
+
+@contextmanager
+def lock_file(path, owner, create, *, probe=False):
+    flags = os.O_RDWR if create else os.O_RDONLY
+    if create and not probe:
+        flags |= os.O_CREAT
+    try:
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError as exc:
+        if probe and create and isinstance(exc, FileNotFoundError):
+            yield None
+            return
+        raise RuntimeError(f"Cannot open shared inference lock {path} ({exc.strerror}). "
+                           "Check the client account and lock permissions.") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner:
+            raise RuntimeError(f"Unexpected shared lock owner or type at {path}")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def lock_access_issues():
+    """Check access without creating or acquiring locks, even inside admission."""
+    issues = []
+    try:
+        for spec in lock_files():
+            try:
+                with lock_file(*spec, probe=True):
+                    pass
+            except (OSError, RuntimeError) as exc:
+                issues.append(str(exc))
+    except (OSError, RuntimeError) as exc:
+        issues.append(str(exc))
+    return issues
 
 
 @contextmanager
 def shared_locks(qwen=None, legacy=None):
-    if qwen is None:
-        qwen = Path.home() / "Projects/BenchmarkQwen435BA3b/.local/smoke/smoke.lock"
-    if legacy is None:
-        legacy = Path("/tmp") / f"ollabench-{os.getuid()}.lock"
     with ExitStack() as stack:
-        for path, flags in ((qwen, os.O_RDONLY), (legacy, os.O_RDWR | os.O_CREAT)):
-            fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-            stack.callback(os.close, fd)
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-                raise RuntimeError("Unexpected shared lock owner or type")
+        for spec in lock_files(qwen, legacy):
+            fd = stack.enter_context(lock_file(*spec))
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
@@ -115,7 +178,7 @@ def monitor(send, parent, collect_paging=False):
         time.sleep(max(0, t + 1 - time.monotonic()))
 
 
-def evaluate(obs, baseline, kernel, peer, streaks):
+def evaluate(obs, baseline, kernel, peer, streaks, *, context=4096, monitor_power=False):
     h = obs["host"]
     if obs["kernel"] != kernel or kernel is None or obs["service"] is None or any(obs["service"].values()):
         raise RuntimeError("New journal fault or lost visibility")
@@ -125,7 +188,7 @@ def evaluate(obs, baseline, kernel, peer, streaks):
     p = profile()
     if rows and (len(rows) != 1 or rows[0]["name"] != p["tag"]
                  or rows[0]["digest"] not in (p["digest"], "sha256:" + p["digest"])
-                 or rows[0]["context_length"] != 4096):
+                 or rows[0]["context_length"] != context):
         raise RuntimeError("Unexpected resident identity or context")
     if h["swap_pages"] != baseline["swap_pages"] or h["memory_bytes"]["SwapFree"] < baseline["memory_bytes"]["SwapFree"]:
         raise RuntimeError("Paging changed")
@@ -149,6 +212,11 @@ def evaluate(obs, baseline, kernel, peer, streaks):
     if (not desktop.finite(h["psi_full_avg10"]) or h["psi_full_avg10"] < 0
             or not 23*desktop.GIB <= d["total"] <= 25*desktop.GIB or not 0 <= d["used"] <= d["total"]):
         raise RuntimeError("Invalid resource telemetry")
+    if monitor_power:
+        warning = "Dedicated GPU power above configured cap"
+        warnings.add(warning)
+        if desktop.finite(d.get("power_w")) and d["power_w"] > p["power_cap_w"]:
+            issues.append(warning)
     for issue in warnings:
         streaks[issue] = streaks.get(issue, 0) + 1 if issue in issues else 0
     if set(issues) - warnings or any(n >= 3 for n in streaks.values()):

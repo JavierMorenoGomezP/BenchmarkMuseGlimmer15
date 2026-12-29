@@ -1,15 +1,81 @@
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
 from unittest.mock import patch, Mock
+from types import SimpleNamespace
 
 from glimmerbench import first_run as live, phase00p02_live_guards as g
 from glimmerbench import profile
 import test_phase00p01_inventory as fixtures
+
+
+class ClientAccounts(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.account = root / "client-user"
+        self.account.write_text("owner\n")
+        self.owner = root / "owner"
+        self.home = root / "caller"
+        self.uid = os.getuid()
+        self.other = self.uid + 1
+        self.qwen = self.owner / g.SMOKE
+        self.qwen.parent.mkdir(parents=True)
+        self.legacy = root / f"ollabench-{self.other}.lock"
+        self.local = root / f"ollabench-{self.uid}.lock"
+        self.enterContext(patch.object(g, "CLIENT_USER", self.account))
+        self.enterContext(patch.object(g, "LEGACY_DIR", root))
+        self.enterContext(patch.object(Path, "home", return_value=self.home))
+        self.lookup = self.enterContext(patch.object(g.pwd, "getpwnam", return_value=SimpleNamespace(
+            pw_uid=self.other, pw_dir=str(self.owner))))
+
+    def test_preflight_and_admission_never_create_owner_files(self):
+        self.assertEqual(len(g.lock_access_issues()), 2)
+        with self.assertRaisesRegex(RuntimeError, "smoke.lock"), g.shared_locks():
+            self.fail()
+        self.assertFalse(any(f.exists() for f in (self.qwen, self.legacy, self.local)))
+        self.qwen.touch()
+        with self.assertRaisesRegex(RuntimeError, "owner or type"), g.shared_locks():
+            self.fail()
+        self.lookup.side_effect = KeyError
+        with self.assertRaisesRegex(RuntimeError, "Unknown shared lock owner"), g.shared_locks():
+            self.fail()
+
+    def test_cross_account_uses_original_inodes_and_excludes_all_clients(self):
+        self.qwen.touch()
+        self.legacy.touch()
+        own_smoke = self.home / g.SMOKE
+        own_smoke.parent.mkdir(parents=True)
+        own_smoke.touch()
+        owned = {p.stat().st_ino for p in (self.qwen, self.legacy)}
+        real_stat = os.fstat
+
+        def fake_owner(fd):
+            st = real_stat(fd)
+            if st.st_ino in owned:
+                return SimpleNamespace(st_uid=self.other, st_mode=st.st_mode)
+            return st
+
+        with patch.object(g.os, "fstat", side_effect=fake_owner):
+            self.assertEqual(g.lock_access_issues(), [])
+            self.assertFalse(self.local.exists())
+            with g.shared_locks():
+                for path in (self.qwen, self.legacy, own_smoke, self.local):
+                    with path.open() as handle, self.assertRaises(BlockingIOError):
+                        g.fcntl.flock(handle, g.fcntl.LOCK_EX | g.fcntl.LOCK_NB)
+            self.legacy.unlink()
+            with self.assertRaisesRegex(RuntimeError, "ollabench-"), g.shared_locks():
+                self.fail()
+            self.assertFalse(self.legacy.exists())
+
+    def test_no_setting_keeps_original_same_account_paths(self):
+        self.account.unlink()
+        self.assertEqual(list(g.lock_files()), [(self.home / g.SMOKE, self.uid, False),
+                                                (self.local, self.uid, True)])
 
 
 class Guards(unittest.TestCase):
