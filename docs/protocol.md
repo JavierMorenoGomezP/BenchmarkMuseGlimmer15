@@ -261,6 +261,42 @@ Only choose a limit after all 96 measurements verify. Require a fresh 8/8 contro
 
 Estimate 135–270 minutes with a 27,000 s queue deadline, 300 s per call and zero retries. Keep the shared locks, independent watchdog, active iGPU display, monitored cooling, >3 GiB free VRAM, zero paging, configured 272 W cap, thermal and fault stops from 07a. Reserve 5 s to cancel and 45 s for verified release. Stop on any failed gate. Preserve the run for review after interruption. Duplicate runs are blocked. The common opt-in power-off countdown happens once after cleanup and finalization.
 
+## 08a · Large-window occupancy
+
+The owner moved `phase06p01_expansion` ahead of programming holdout and chose 192K for the first tier. Use `large-occupancy-v2`, `lookup-v1` and `measured-lookup-v2`. This replaces the unrun fixed 16,384-token plan. Revalidate the exact output evidence `ba69a164fd4d45a693dbb37211243f19` and earlier chain. Require the reviewed 32,768 serving default and advertised model support through 524,288. Keep the service configuration unchanged. Verify the actual resident window on each call.
+
+| Allocated context | 25% prompt | 50% prompt | 75% prompt | Requests |
+|---|---:|---:|---:|---:|
+| 196,608 | 49,152 | 98,304 | 147,456 | 12 |
+| 262,144 | 65,536 | 131,072 | 196,608 | 12 |
+| 524,288 | 131,072 | 262,144 | 393,216 | 12 |
+| 1,048,576 | 262,144 | 524,288 | 786,432 | 12 conditional |
+
+For each row run the three fills in ascending order. Rotate low, medium, high and xhigh within each fill. Keep the pinned model, automatic placement, seed 7900, temperature 0, batch and microbatch 512 and 5 s expiry. Each request is a fresh cold chat. Use the same dynamic allowance across the four efforts for each prompt. The allowance covers both reasoning and visible output.
+
+Before dispatch, compute the maximum accepted input as `target + floor(target / 1000)` because the evaluated count arrives with the terminal response. Set `num_predict = num_ctx - maximum_accepted_input - 512`. This preserves the 512-token reserve even at the upper edge of the 0.1% tolerance. Check the actual prompt and generation counts on every response. The runtime may finish earlier. The advertised context size alone cannot establish the maximum generation length.
+
+| Window | Output at 25% fill | Output at 50% fill | Output at 75% fill |
+|---|---:|---:|---:|
+| 192K | 146,895 | 97,694 | 48,493 |
+| 256K | 196,031 | 130,429 | 64,828 |
+| 512K | 392,573 | 261,370 | 130,167 |
+| 1M conditional | 785,658 | 523,252 | 260,846 |
+
+Changing the fill also changes the allowance. Compare effort within each condition and report both limits and actual usage when comparing conditions.
+
+Use the same deterministic Python dictionary lookup as 06c. Each key is unique and the value is generated from the seed, target and row. The key to retrieve is in the middle. Generate approximately one pair per seven tokens after template overhead. The compact preview and manifest contain the recipe, prompt hashes, expected answers, options and deadlines. Verify the generated text against its hash before sending it. Never execute the generated Python. This measures retrieval and resource use under load. It cannot establish long-program repair quality.
+
+Count actual prompt tokens including the template. Require an absolute difference no greater than 0.1% of the target token count and exact equality across calls with the same target. Reject truncation, missing counts, missing or conflicting runtime settings, unverified context, invalid rates or stream failures. Score the exact integer independently. A wrong answer, tool call or terminal exhaustion at exactly the requested allowance counts as a quality miss. Continue only after verified hardware, input, runtime controls, headroom and release. A premature length stop ends the queue with the requested and reported counts for review.
+
+### Conditional 1M admission
+
+After all 36 measurements verify, compare each of the 12 matched fill and effort pairs at 256K and 512K. For free dedicated VRAM and available host RAM separately, find the largest drop between the per-call minima, treating a gain as zero. Subtract twice that drop from the lowest observed 512K value because the next increase is twice as large. Require projected VRAM **strictly above 3 GiB**, projected available RAM **strictly above 6 GiB** and advertised model support for 1,048,576 tokens. This estimate cannot guarantee allocation. Keep all monitoring and stop rules active.
+
+Write `million_gate.json` before any 1M dispatch. A negative decision completes the 36-call comparison with a documented skip. A positive decision allows the last 12 calls under the same queue deadline and locks. Invalid or missing measurements stop the run. Review recomputes the decision and checks for dispatches beyond the admitted tier. No standalone 1M entry point or automatic retry.
+
+If reasoning stays short, estimate 3–7 hours through 512K or 6–14 hours including 1M. Long generations could exceed these estimates. Bound the queue at 86,400 s including admission and recovery. Each call gets 300 s plus the maximum accepted input divided by 200 and the output allowance divided by 60, rounding each term up. These planning rates give deadlines of 1,848 to 14,708 s. The queue stops before dispatch if the remaining time cannot cover the full call and recovery. The overall bound can end the experiment before all cases run. Reserve 5 s for cancellation and 45 s for verified release. Keep all 08 lock, watchdog, display, thermal, configured 272 W cap, zero paging, >3 GiB free VRAM and cooling gates. Stop and review on any safety or measurement failure. One optional power-off countdown follows finalization. Use the actual fill, effort, correctness, throughput, latency and resource records to identify tested operating limits before proposing more work.
+
 ## Evidence and comparisons
 
 Use ignored `.local/runs/<experiment-id>/<unique-run-id>/` for the immutable start, per-case events, independent samples and terminal status. Put sanitized decisions and evidence IDs in the register/state. Persist elapsed load, first visible answer and total wall time. Report prompt tokens divided by prompt-eval seconds and generated tokens divided by eval seconds separately. If a counter includes cached inputs, subtract only a separately reported cached count for uncached PP. Unknown cache accounting makes this rate unknown. Report cold/warm status, allocated context, evaluated prompt count, generated count, visible count if exposed, budget, stop reason, output correctness and release status. A byte estimate is only an admission estimate. Verify actual prompt counts, including chat template and history. Reserve 512 tokens beyond input and output in sizing studies.

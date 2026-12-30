@@ -12,19 +12,22 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase04p02_output
-python3 -m glimmerbench preview phase04p02_output --sleep
+python3 -m glimmerbench preview phase06p01_expansion
+python3 -m glimmerbench preview phase06p01_expansion --sleep
 # Review requires the saved local evidence.
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
 python3 -m glimmerbench review phase03p04_matched_windows
 python3 -m glimmerbench review phase04p01_effort
 python3 -m glimmerbench review phase04p01a_harder_repairs
+python3 -m glimmerbench review phase04p02_output
 ```
 
 ## Latest result
 
-The [harder programming comparison](docs/state.md#07a--harder-programming-results) verified all 32 cold calls and release. High alone passed 8/8 at 32K context with 16,384 output tokens. Low passed 5/8, medium 3/8 and xhigh 7/8. The [next comparison](docs/state.md#owner-commands) is ready for 96 cold calls. It varies the output limit at high effort across 32K, 64K and 128K windows. Programming runs and reviews now end with a table. Full details remain in each run’s private `result.json`.
+The [output comparison](docs/state.md#08--output-allowance-results) verified all 96 calls. At high effort, 12,288 was the smallest tested output allowance that passed all eight short repairs in each of the 32K, 64K and 128K windows. The 16,384 control also passed and took less total request time. The [next test](docs/state.md#owner-commands) measures actual 25%, 50% and 75% prompt occupancy at 192K, 256K and 512K for all four efforts. Reasoning and visible output share the remaining context after the input tolerance and 512-token reserve. A conditional 1M tier depends on measured memory headroom.
+
+The [harder programming comparison](docs/state.md#07a--harder-programming-results) verified all 32 cold calls and release. High alone passed 8/8 at 32K context with 16,384 output tokens. Low passed 5/8, medium 3/8 and xhigh 7/8. Programming runs and reviews now end with a table. Full details remain in each run’s private `result.json`.
 
 The [programming comparison](docs/state.md#07--programming-results) verified 48 cold calls. Low, medium and high each passed all 12 attempts on six Python repairs. Low finished fastest in every matched group. Xhigh passed 10/12 and twice reached 8,192 tokens without answering the rotating parity lane task.
 

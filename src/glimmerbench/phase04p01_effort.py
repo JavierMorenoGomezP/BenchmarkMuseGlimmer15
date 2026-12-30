@@ -143,30 +143,37 @@ def review(runs):
 
 
 def review_programming(runs, current, source, assess_case, summarize, emit=print):
+    return review_comparison(runs, current, source, assess_case,
+                             lambda path, inventory, rows: summarize(rows), programming_report,
+                             ("task", "family", "round"), emit)
+
+
+def review_comparison(runs, current, source, assess_case, recompute, reporter, fields, emit=print):
+    """Check cold measurement evidence and rescore before reporting a comparison."""
     root = runs / current["id"]
     paths = list(root.glob("*"))
     if len(paths) != 1:
-        raise ValueError(f"Expected one programming run under {root}")
+        raise ValueError(f"Expected one comparison run under {root}")
     path, = paths
     start = json.loads((path / "start.json").read_text())
     saved = start["plan"]
     if (any(saved[key] != value for key, value in current.items() if key not in ("mode", "live_enabled", "shutdown"))
             or start["scorer_sha256"] != fingerprint(source)
             or start["prompt_sha256"] != fingerprint(json.dumps(current["cases"], sort_keys=True))):
-        raise ValueError("Unexpected programming plan, fixtures or scorer")
+        raise ValueError("Unexpected comparison plan, fixtures or scorer")
     windows.check_service(start["inventory"])
     data = json.loads((path / "result.json").read_text())
     rows = data["cases"]
     if not (path / "samples.jsonl").stat().st_size or len(rows) > current["max_requests"]:
-        raise ValueError("Invalid programming history")
+        raise ValueError("Invalid comparison history")
     emit(path)
     emit("case outcome prompt generated load_s visible_s total_s prompt_tok/s gen_tok/s min_free_GiB release")
     for i, (spec, case) in enumerate(zip(current["cases"], rows)):
         label = spec["label"]
         context = spec["request"]["options"]["num_ctx"]
         if (case != json.loads((path / (label + "_result.json")).read_text())
-                or any(case[k] != spec[k] for k in ("label", "task", "family", "effort", "round", "prompt_sha256", "repeat_of"))):
-            raise ValueError(f"Inconsistent programming case: {label}")
+                or any(case[k] != spec[k] for k in ("label", "part", "effort", "prompt_sha256", "repeat_of", *fields))):
+            raise ValueError(f"Inconsistent comparison case: {label}")
         metrics = case.get("metrics", {})
         free = case.get("min_free_vram_bytes")
         if case["comparison_verified"]:
@@ -186,7 +193,7 @@ def review_programming(runs, current, source, assess_case, summarize, emit=print
                     or not desktop.finite(free) or free <= policy.ADVANCE_FREE_VRAM_BYTES or not case["headroom"]
                     or case["release"] != "verified" or case["cleanup_error"] or case.get("error")
                     or not matched.controlled(case, metrics["prompt_eval_count"])):
-                raise ValueError(f"Unverified programming result: {label}")
+                raise ValueError(f"Unverified comparison result: {label}")
         elif i < len(rows) - 1 or case["passed"]:
             raise ValueError("Unverified call before continued execution")
         emit(label, case.get("quality", {}).get("outcome", "unmeasured"),
@@ -196,17 +203,18 @@ def review_programming(runs, current, source, assess_case, summarize, emit=print
               round(free / desktop.GIB, 3) if free is not None else None, case["release"])
         if case["comparison_verified"] and case["quality"].get("counterexamples"):
             emit("  counterexamples", json.dumps(scored["quality"]["counterexamples"]))
-    complete = len(rows) == current["max_requests"] and all(c["comparison_verified"] for c in rows)
-    if (data["result"] != summarize(rows) or data["comparison_verified"] is not complete
+    result = recompute(path, start["inventory"], rows)
+    complete = len(rows) == result["planned"] and all(c["comparison_verified"] for c in rows)
+    if (data["result"] != result or data["comparison_verified"] is not complete
             or data["passed"] is not (complete and all(c["answer"] for c in rows) and data["status"] == "completed")
             or (data["status"] == "completed" and (not complete or data["release"] != "verified"
                 or data["error"] or data["cleanup_error"] or not data["hardware"] or not data["headroom"]
                 or not data["input_verified"] or data["answer"] is not all(c["answer"] for c in rows)
                 or {p.name for p in path.glob("*_dispatch.json")} != {c["label"] + "_dispatch.json" for c in rows}))):
-        raise ValueError("Inconsistent programming summary")
+        raise ValueError("Inconsistent comparison summary")
     for pair, groups in data["result"].get("adjacent", {}).items():
         for outcome in ("gains", "regressions"):
             if groups[outcome]:
                 emit(pair.replace("_", " "), outcome, ", ".join(groups[outcome]))
-    emit(programming_report(current, data, path))
+    emit(reporter(current, data, path))
     return 0 if complete and data["status"] == "completed" else 2

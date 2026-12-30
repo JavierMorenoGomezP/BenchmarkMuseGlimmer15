@@ -6,7 +6,7 @@ from . import phase02p01_reuse as reuse, paging, display_review, profile, phase0
 from . import phase03p01_allocation as allocation, phase03p02_occupancy as occupancy
 from .phase01p01_first_load import ID, plan
 from . import phase03p04_matched_windows as matched
-from .cold_cases import PROGRAMMING
+from .cold_cases import COMPARISONS
 from . import phase01p01a_post_reboot as repeat, phase03p03_windows as windows
 
 
@@ -18,7 +18,7 @@ def main(args=None):
     inventory.add_argument("--wake-gpu", action="store_true", help="read suspended GPU sensors using its verified render node")
     cmds.add_parser("record-display-review", help="acknowledge the inspected iGPU startup event for this boot")
     series = {module.ID: module for module in (occupancy, windows, matched)}
-    series.update(PROGRAMMING)
+    series.update(COMPARISONS)
     live = cmds.add_parser("run", help="explicitly start one bounded queue", allow_abbrev=False)
     live.add_argument("part", choices=[ID, repeat.ID, *paging.IDS, reuse.ID, allocation.ID, *series])
     live.add_argument("--sleep", action="store_true", help="request power-off after queue cleanup")
@@ -70,7 +70,7 @@ def main(args=None):
         return 2 if report["blockers"] else 0
     if args.action == "profile":
         result = profile()
-    elif args.part in PROGRAMMING:
+    elif args.part in COMPARISONS:
         result = series[args.part].plan(args.sleep)
     elif args.part == windows.ID:
         result = occupancy.preview(windows.plan(args.sleep))

@@ -16,6 +16,7 @@ from . import phase01p01_first_load as first
 from . import phase01p01a_post_reboot as repeat
 from . import phase03p01_allocation as allocation, phase03p03_windows as windows
 from . import cold_cases, phase03p02_occupancy as occupancy, phase03p04_matched_windows as matched
+from . import phase06p01_expansion as expansion
 from .queue import run_queue
 from .reporting import programming_report
 from . import paging, policy, phase02p01_reuse as reuse
@@ -49,7 +50,12 @@ def read_answer(response, started, expected="12", *, max_input=512, max_output=f
         chunk = message["content"]
         if chunk and first_visible is None:
             first_visible = time.monotonic() - started
-        visible += chunk
+        # For bounded submissions keep only the evidence limit plus an overflow
+        # marker. Still consume and check the entire stream and terminal counters.
+        if expected is None:
+            visible += chunk[:max(0, 2049 - len(visible))]
+        else:
+            visible += chunk
         thinking |= bool(message.get("thinking"))
         tools |= bool(message.get("tool_calls"))
         if row["done"]:
@@ -71,7 +77,7 @@ def read_answer(response, started, expected="12", *, max_input=512, max_output=f
         n, ns = metrics[count], metrics[duration]
         metrics[label+"_reported_tps"] = n*1e9/ns if n is not None and ns else None
     load = metrics["load_duration"]
-    integer = visible.strip()
+    integer = visible.strip() if expected is not None or len(visible) <= 2048 else ""
     result = dict(answer=first.answer_passes(visible, final, tool_calls=tools, expected=expected,
                                            max_input=max_input, max_output=max_output),
                 visible_integer=integer if len(integer) <= 16 and integer.isdecimal() else None,
@@ -126,6 +132,7 @@ class Supervisor:
         self.resident_worker = None
         self.expired = False
         self.case_results = []
+        self.million_gate = None
         self.prior_cases = []
         self.long_expiry = False
         self.channel = None
@@ -214,8 +221,8 @@ class Supervisor:
                                      Path("/proc/sys/kernel/random/boot_id").read_text().strip())
         if self.plan["id"] in (paging.IGPU_IDLE, paging.IGPU_LOAD, reuse.ID, *COLD_SERIES):
             self.plan["enabled_outputs"] = paging.display_outputs()
-        if self.plan["id"] in cold_cases.PROGRAMMING:
-            self.plan["reviewed_input"] = cold_cases.PROGRAMMING[self.plan["id"]].prerequisite(self.store.root.parent)
+        if self.plan["id"] in cold_cases.COMPARISONS:
+            self.plan["reviewed_input"] = cold_cases.COMPARISONS[self.plan["id"]].prerequisite(self.store.root.parent)
         elif self.plan["id"] == matched.ID:
             self.plan["reviewed_input"] = matched.prerequisite(self.store.root.parent)
         elif self.plan["id"] == windows.ID:
@@ -248,7 +255,9 @@ class Supervisor:
             raise RuntimeError(", ".join(self.inventory["blockers"]))
         if self.inventory["previous_kernel"] is None:
             raise RuntimeError("Prior kernel journal unavailable for review")
-        if self.plan["id"] in (windows.ID, matched.ID, *cold_cases.PROGRAMMING):
+        if self.plan["id"] == expansion.ID:
+            expansion.check_service(self.inventory)
+        elif self.plan["id"] in (windows.ID, matched.ID, *cold_cases.COMPARISONS):
             windows.check_service(self.inventory)
         self.kernel = self.inventory["current_kernel"]
         self.reader, sender = self.ctx.Pipe(duplex=False)
@@ -323,8 +332,8 @@ class Supervisor:
             scorer += inspect.getsource(occupancy.input_verified)
             if self.plan["id"] == matched.ID:
                 scorer += inspect.getsource(matched.controlled) + inspect.getsource(matched.parse_journal)
-            elif self.plan["id"] in cold_cases.PROGRAMMING:
-                scorer = cold_cases.PROGRAMMING[self.plan["id"]].scorer_source()
+            elif self.plan["id"] in cold_cases.COMPARISONS:
+                scorer = cold_cases.COMPARISONS[self.plan["id"]].scorer_source()
         self.store.start(dict(ollama_cgroup=getattr(self,"initial_cgroup",None), plan=self.plan, inventory=self.inventory, baseline=self.base, admission_samples=self.baseline_samples,
                               boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                               prompt_sha256=prompt_hash, scorer_sha256=fingerprint(scorer)))
@@ -398,10 +407,13 @@ class Supervisor:
             self.channel.close()
             self.channel = None
 
+    def call_seconds(self):
+        return (self.active_case or {}).get("chat_seconds", self.plan["chat_seconds"])
+
     def chat(self, body, *, label=None, expected="12", warm=False):
         long_call = body["keep_alive"] == "3m"
         release = self.plan["long_release_seconds" if long_call else "release_seconds"]
-        end = min(self.deadline - release - 5, time.monotonic() + self.plan["chat_seconds"])
+        end = min(self.deadline - release - 5, time.monotonic() + self.call_seconds())
         if time.monotonic() >= end:
             raise TimeoutError("Insufficient queue time for dispatch and recovery")
         try:
@@ -417,7 +429,7 @@ class Supervisor:
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             worker_args += (self.plan["max_evaluated_input"],)
         self.worker = self.ctx.Process(target=request, args=worker_args,
-                                       kwargs={"socket_timeout": self.plan["chat_seconds"]})
+                                       kwargs={"socket_timeout": self.call_seconds()})
         self.worker.start()
         child.close()
         if not self.channel.poll(min(2, max(0, end - time.monotonic()))):
@@ -436,7 +448,7 @@ class Supervisor:
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
                             repeat_of=self.active_case["repeat_of"], requested_context=self.expected_context)
-        if self.plan["id"] in (matched.ID, *cold_cases.PROGRAMMING):
+        if self.plan["id"] in (matched.ID, *cold_cases.COMPARISONS):
             self.active_case["dispatch_monotonic"] = dispatch["monotonic"]
         self.store.write(f"{label}_dispatch" if label else "dispatch", dispatch)
         if time.monotonic() >= end:
@@ -522,7 +534,7 @@ class Supervisor:
             # when actually counting worker-free time below.
             if (self.plan["id"] in cold_cases.MEASURED_SERIES and self.active_case
                     and (self.active_case.get("normal_stop") or
-                         (self.plan["id"] in cold_cases.PROGRAMMING and self.active_case.get("hardware")))
+                         (self.plan["id"] in cold_cases.COMPARISONS and self.active_case.get("hardware")))
                     and self.resident_worker
                     and not self.expired and not obs["resident"] and obs["worker_count"] == 1
                     and obs.get("worker_identity") and obs["worker_identity"] != self.resident_worker
@@ -551,15 +563,21 @@ class Supervisor:
         summary = dict(status=status, release=release, error=self.error, cleanup_error=self.cleanup_error,
                        observed_backend=None, effective_kv=None, active_projector=None, active_draft=None)
         if self.plan["id"] in COLD_SERIES:
-            complete = len(self.case_results) == len(self.plan["cases"])
+            planned = len(self.plan["cases"])
+            if self.plan["id"] == expansion.ID:
+                self.result = expansion.summary(self.case_results, self.million_gate)
+                planned = self.result["planned"]
+            complete = len(self.case_results) == planned
             hardware = complete and all(c["hardware"] for c in self.case_results)
             answer = complete and all(c["answer"] for c in self.case_results)
             if self.plan["id"] in cold_cases.MEASURED_SERIES:
                 if self.plan["id"] == matched.ID:
                     self.result = matched.summary(self.prior_cases + self.case_results, self.plan["efforts"])
                     summary["comparison_verified"] = complete and all(c["comparison_verified"] for c in self.case_results)
-                elif self.plan["id"] in cold_cases.PROGRAMMING:
-                    self.result = cold_cases.PROGRAMMING[self.plan["id"]].summary(self.case_results)
+                elif self.plan["id"] == expansion.ID:
+                    summary["comparison_verified"] = complete and self.result["verified"] == planned
+                elif self.plan["id"] in cold_cases.COMPARISONS:
+                    self.result = cold_cases.COMPARISONS[self.plan["id"]].summary(self.case_results)
                     summary["comparison_verified"] = complete and self.result["verified"] == self.plan["max_requests"]
                 elif self.plan["id"] == windows.ID:
                     self.result = windows.summary(self.case_results)
@@ -596,14 +614,17 @@ class Supervisor:
         self.passed = hardware and answer and release == "verified" and status == "completed"
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             self.passed = self.passed and summary["input_verified"] and summary["headroom"]
-        if self.plan["id"] in (matched.ID, *cold_cases.PROGRAMMING):
+        if self.plan["id"] in (matched.ID, *cold_cases.COMPARISONS):
             self.passed = self.passed and summary["comparison_verified"]
         summary.update(hardware=hardware, result=self.result, passed=self.passed)
         if self.plan["id"] in PAGING_MONITORED:
             summary["paging_delta_at_stop"] = getattr(self, "paging_at_stop", None)
             summary["paging_delta_at_last_sample"] = getattr(self, "paging_delta", None)
         self.store.write("result", summary)
-        if self.plan["id"] in cold_cases.PROGRAMMING:
+        if self.plan["id"] == expansion.ID:
+            print(expansion.report(self.plan, summary, self.store.path), flush=True)
+            return
+        if self.plan["id"] in cold_cases.COMPARISONS:
             print(programming_report(self.plan, summary, self.store.path), flush=True)
             return
         terminal = summary
@@ -619,8 +640,8 @@ def run(sleep=False, part=first.ID, *, resume=None):
     if part == occupancy.ID:
         s.plan = occupancy.plan(sleep, resume)
         s.store = guard.Evidence(guard.ROOT.parent / part)
-    elif part in cold_cases.PROGRAMMING:
-        s.plan = cold_cases.PROGRAMMING[part].plan(sleep)
+    elif part in cold_cases.COMPARISONS:
+        s.plan = cold_cases.COMPARISONS[part].plan(sleep)
         s.store = guard.Evidence(guard.ROOT.parent / part)
     elif part in (windows.ID, matched.ID):
         s.plan = matched.plan(sleep, resume) if part == matched.ID else windows.plan(sleep)
