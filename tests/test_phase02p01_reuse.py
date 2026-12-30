@@ -151,7 +151,7 @@ class ReuseQueue(QueueFixture):
     def test_success_and_one_shot(self):
         self.assertEqual(live.run(part=reuse.ID), 0)
         self.assertEqual(len(self.sent), 3)
-        self.assertTrue(all(b - a >= 10 for a, b in zip(self.sent, self.sent[1:])))
+        self.assertTrue(all(b - a >= 5 for a, b in zip(self.sent, self.sent[1:])))
         result = self.summary()
         self.assertTrue(result["hardware"] and result["answer"] and result["passed"])
         self.assertEqual(result["release"], "verified")
@@ -179,12 +179,12 @@ class ReuseQueue(QueueFixture):
     def test_hot_resident_checks_all_cooling_points(self):
         def warm(obs):
             if self.sent:
-                obs["host"]["dedicated"]["mem"] = 70
+                obs["host"]["dedicated"]["mem"] = 65 if self.now - self.sent[-1] >= 121 else 66
         self.alter = warm
         with patch.object(live.policy, "cooling_decision", wraps=live.policy.cooling_decision) as checks:
             self.assertEqual(live.run(part=reuse.ID), 0)
         self.assertEqual([c.args[0] for c in checks.call_args_list],
-                         [10] + [10, 30, 50, 70, 90, 110, 120] * 2)
+                         [10] + list(range(3, 121, 3)) * 2)
 
     def test_hot_resident_stops_above_final_limit(self):
         def hot(obs):
@@ -218,7 +218,7 @@ class ReuseQueue(QueueFixture):
 
     def test_bad_digest_before_warm_dispatch(self):
         def replace(obs):
-            if len(self.sent) == 1 and self.now == self.sent[0] + 12:
+            if len(self.sent) == 1 and self.now == self.sent[0] + 5:
                 obs["resident"][0]["digest"] = "other"
         self.alter = replace
         with self.assertRaisesRegex(RuntimeError, "resident identity"):

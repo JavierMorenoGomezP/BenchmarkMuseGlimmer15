@@ -54,7 +54,7 @@ class AllocationQueue(QueueFixture):
             self.assertEqual(main(["run", allocation.ID, "--sleep"]), 0)
         self.assertEqual(len(countdowns), 1)
         self.assertEqual(len(self.sent), 2)
-        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 3 + 10)
+        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 3 + 3)
         result = self.summary()
         self.assertTrue(result["passed"])
         self.assertEqual(result["result"]["last_passing_context"], 16384)
@@ -214,7 +214,7 @@ class AllocationQueue(QueueFixture):
     def test_budget_does_not_allow_second_case(self):
         def shorten(obs):
             if self.sent and self.now == self.sent[0] + 8:
-                self.s.deadline = self.now + 235
+                self.s.deadline = self.now + 232  # After 3 s of cooling only 229 s remain.
         self.alter = shorten
         with self.assertRaisesRegex(TimeoutError, "Insufficient queue budget"):
             live.run(part=allocation.ID)

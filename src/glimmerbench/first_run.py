@@ -18,6 +18,7 @@ from . import phase03p01_allocation as allocation, phase03p03_windows as windows
 from . import cold_cases, phase03p02_occupancy as occupancy, phase03p04_matched_windows as matched
 from . import phase06p01_expansion as expansion
 from .queue import run_queue
+from .progress import Progress
 from .reporting import programming_report
 from . import paging, policy, phase02p01_reuse as reuse
 
@@ -134,6 +135,7 @@ class Supervisor:
         self.case_results = []
         self.million_gate = None
         self.prior_cases = []
+        self.finish_temperature = 0
         self.long_expiry = False
         self.channel = None
         self.expected_context = 4096
@@ -154,11 +156,13 @@ class Supervisor:
         if child.is_alive():
             raise RuntimeError("Owned child termination unverified")
 
-    def snapshot(self, deadline):
+    def snapshot(self, deadline, *, tick=None):
         while time.monotonic() < min(deadline, self.deadline, self.last_sample + 4):
             if not self.monitor.is_alive():
                 raise RuntimeError("Watchdog exited")
-            if self.reader.poll(.05):
+            # A cooling tick may fall between samples. Never skip a queued observation.
+            wait = .05 if tick is None else min(.05, max(0, tick - time.monotonic()))
+            if self.reader.poll(wait):
                 stamp, obs = self.reader.recv()
                 now = time.monotonic()
                 if now >= min(deadline, self.deadline):
@@ -184,6 +188,9 @@ class Supervisor:
                     if any(self.paging_delta["ollama_pages"].values()) or cgroup["swap_bytes"] > self.initial_cgroup["swap_bytes"]:
                         raise RuntimeError("Ollama cgroup paging changed")
                 return obs
+            if (tick is not None and tick <= time.monotonic()
+                    < min(deadline, self.deadline, self.last_sample + 4)):
+                return None
         raise TimeoutError("Watchdog stale or deadline reached")
 
     def evaluate(self, obs, peer=None):
@@ -270,7 +277,7 @@ class Supervisor:
         sender.close()
         baseline_seconds = self.plan.get("quiet_baseline_seconds", 0)
         self.baseline_samples = []
-        cooling_checks = iter(policy.COOLING_CHECKS)
+        cooling_checks = iter(policy.ADMISSION_CHECKS)
         cooling_at = next(cooling_checks) if self.plan["id"] in PAGING_MONITORED else None
         search_started = self.last_sample
         quiet_since = None
@@ -307,10 +314,8 @@ class Supervisor:
                                           "available_ram": obs["host"]["memory_bytes"]["MemAvailable"]})
             elapsed = self.last_sample - self.baseline_samples[0]["monotonic"]
             if cooling_at is not None and elapsed >= cooling_at:
-                host = obs["host"]
-                temperatures = [host["cpu_c"], host["dedicated"]["edge"], host["dedicated"]["junction"],
-                                host["dedicated"]["mem"], host["integrated"]["edge"]]
-                decision = policy.cooling_decision(cooling_at, temperatures)
+                temperatures = policy.temperatures(obs["host"]).values()
+                decision = policy.cooling_decision(cooling_at, temperatures, admission=True)
                 if decision == "stop":
                     raise RuntimeError("Cooling gate failed")
                 cooling_at = None if decision == "continue" else next(cooling_checks)
@@ -342,6 +347,9 @@ class Supervisor:
     def execute(self, part):
         try:
             self.sample_file = (self.store.path/"samples.jsonl").open("x")
+            self.progress = Progress(self.plan, len(self.prior_cases))
+            if not self.plan.get("cases"):
+                self.progress.announce(0, part)
             if part in paging.IDLE_PARTS:
                 start = self.last_sample
                 while self.last_sample - start < self.plan["control_seconds"]:
@@ -367,6 +375,7 @@ class Supervisor:
             if index:
                 self.cool_between_cases(resident=True)
             label = case["label"]
+            self.progress.announce(index, label)
             record = {"label": label, "hardware": False, "answer": None}
             try:
                 response = self.chat(case["request"], label=label, expected=case["expected_visible"],
@@ -444,6 +453,8 @@ class Supervisor:
             reuse.require_resident(obs, self.resident_worker)
         if issues or (not warm and not guard.recovered(obs, self.base)):
             raise RuntimeError("Idle baseline changed before dispatch")
+        if self.case_results and max(policy.temperatures(obs["host"]).values()) >= 66:
+            raise RuntimeError("Temperature rebounded before dispatch")
         dispatch = {"max_requests": 1, "monotonic": time.monotonic()}
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
@@ -476,6 +487,8 @@ class Supervisor:
                 # Until a terminal response, the shorter expiry may never have taken effect.
                 if body["keep_alive"] == "5s":
                     self.long_expiry = False
+                # Remember the terminal sample even if the device cools during release.
+                self.finish_temperature = max(policy.temperatures(obs["host"]).values())
                 return result
             elif not self.worker.is_alive():
                 raise RuntimeError("Request worker exited")
@@ -483,25 +496,39 @@ class Supervisor:
     def cool_between_cases(self, *, resident):
         started = time.monotonic()
         reserve = self.plan["long_release_seconds" if resident else "release_seconds"] + 5
+        hottest = max(self.finish_temperature, *policy.temperatures(self.latest["host"]).values())
+        self.finish_temperature = 0
+        hold = policy.HOT_HOLD_SECONDS if hottest > policy.HOT_FINISH_C else 0
+        if hold:
+            print(f"Finished at {hottest:g}°C. Holding {hold}s before cooling checks.", flush=True)
+        warned = False
+        issues = []
         for seconds in policy.COOLING_CHECKS:
-            while True:
-                obs = self.snapshot(self.deadline - reserve)
+            tick = started + hold + seconds
+            while time.monotonic() < tick:
+                obs = self.snapshot(self.deadline - reserve, tick=tick)
+                if obs is None:
+                    break
                 issues = self.evaluate(obs)
                 if resident:
                     self.track_resident(obs)
                 elif issues or not guard.recovered(obs, self.base):
                     raise RuntimeError("Idle recovery lost between cold calls")
-                if self.last_sample >= started + seconds:
-                    break
-            host = obs["host"]
-            temperatures = [host["cpu_c"], host["dedicated"]["edge"], host["dedicated"]["junction"],
-                            host["dedicated"]["mem"], host["integrated"]["edge"]]
-            decision = policy.cooling_decision(seconds, temperatures)
+            elapsed = hold + seconds
+            if self.last_sample > started + hold + 120:
+                raise RuntimeError("Inter-test cooling gate deadline exceeded")
+            readings = policy.temperatures(self.latest["host"])
+            decision = policy.cooling_decision(seconds, readings.values())
+            if elapsed > 30 and not warned:
+                hot = [f"{name} {value:g}°C" for name, value in readings.items() if value > 65]
+                if hot:
+                    print(f"\033[38;5;208mCooling {elapsed:.0f}s | {', '.join(hot)}\033[0m", flush=True)
+                    warned = True
             if decision == "continue" and not issues:
                 return
             if decision == "stop":
                 break
-        raise RuntimeError("Inter-test cooling gate failed")
+        raise RuntimeError(f"Inter-test cooling gate failed after {hold + 120}s: {readings}")
 
     def observe_load(self, obs):
         if obs["resident"]:
@@ -621,8 +648,9 @@ class Supervisor:
             summary["paging_delta_at_stop"] = getattr(self, "paging_at_stop", None)
             summary["paging_delta_at_last_sample"] = getattr(self, "paging_delta", None)
         self.store.write("result", summary)
-        if self.plan["id"] == expansion.ID:
-            print(expansion.report(self.plan, summary, self.store.path), flush=True)
+        if self.plan["id"] in (expansion.ID, cold_cases.retrieval.ID):
+            module = cold_cases.COMPARISONS[self.plan["id"]]
+            print(module.report(self.plan, summary, self.store.path), flush=True)
             return
         if self.plan["id"] in cold_cases.COMPARISONS:
             print(programming_report(self.plan, summary, self.store.path), flush=True)

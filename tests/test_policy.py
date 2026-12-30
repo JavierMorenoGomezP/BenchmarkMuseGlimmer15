@@ -16,7 +16,8 @@ class Policies(unittest.TestCase):
     def test_cooling_endpoints(self):
         for second in COOLING_CHECKS[:-1]:
             self.assertEqual(cooling_decision(second, [59.99]*5), "continue")
-            self.assertEqual(cooling_decision(second, [55]*4 + [60]), "wait")
-        self.assertEqual(cooling_decision(120, [70]*5), "continue")
-        self.assertEqual(cooling_decision(120, [70.01]*5), "stop")
+            self.assertEqual(cooling_decision(second, [55]*4 + [65.99]), "continue")
+            self.assertEqual(cooling_decision(second, [55]*4 + [66]), "wait")
+        self.assertEqual(cooling_decision(120, [65.99]*5), "continue")
+        self.assertEqual(cooling_decision(120, [66]*5), "stop")
         self.assertEqual(cooling_decision(120, [None]*5), "stop")

@@ -166,7 +166,7 @@ class MatchedQueue(LookupFixture):
         self.assertEqual(data["result"], dict(planned=40, attempted=40, passed=40, exact_answers=40, verified_pairs=20))
         self.assertTrue(data["comparison_verified"])
         self.assertTrue(all(c["release"] == "verified" for c in data["cases"]))
-        self.assertTrue(all(b - a >= 18 for a, b in zip(self.sent, self.sent[1:])))
+        self.assertTrue(all(b - a >= 12 for a, b in zip(self.sent, self.sent[1:])))
         output = io.StringIO()
         with redirect_stdout(output):
             self.assertEqual(main(["review", matched.ID]), 0)

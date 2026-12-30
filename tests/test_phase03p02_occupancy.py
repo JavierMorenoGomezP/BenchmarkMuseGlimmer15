@@ -149,7 +149,7 @@ class OccupancyQueue(LookupFixture):
             self.assertEqual(main(["run", occupancy.ID, "--sleep"]), 0)
         shutdown.assert_called_once_with()
         self.assertEqual(len(self.sent), 36)
-        self.assertTrue(all(b-a >= 18 for a,b in zip(self.sent, self.sent[1:])))
+        self.assertTrue(all(b-a >= 12 for a,b in zip(self.sent, self.sent[1:])))
         result = self.summary()
         self.assertTrue(result["passed"] and result["input_verified"] and result["headroom"])
         self.assertEqual(result["result"]["verified_low_input_targets"],
@@ -280,7 +280,7 @@ class OccupancyQueue(LookupFixture):
         wait = json.loads(next(self.s.store.path.glob("*_display_wait.json")).read_text())
         wake = json.loads(next(self.s.store.path.glob("*_display_wake.json")).read_text())
         self.assertEqual(wake["monotonic"] - wait["monotonic"], 2)
-        self.assertGreaterEqual(self.sent[1] - wake["monotonic"], 10)
+        self.assertGreaterEqual(self.sent[1] - wake["monotonic"], 3)
 
     def test_display_timeout_preserves_previous_pass_and_skips_dispatch(self):
         live.paging.display_outputs.side_effect = self.blank_after_first
@@ -356,7 +356,7 @@ class OccupancyQueue(LookupFixture):
         first, interrupted = self.summary()["cases"]
         self.assertTrue(first["passed"])
         self.assertEqual(first["release_worker_transition"], self.sent[0] + 5)
-        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 1 + 3 + 10)
+        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 1 + 3 + 3)
         self.assertEqual(interrupted["release"], "unverified")
         self.assertNotIn("release_worker_transition", interrupted)
 
@@ -380,7 +380,7 @@ class OccupancyQueue(LookupFixture):
         first = self.summary()["cases"][0]
         self.assertTrue(first["passed"])
         self.assertEqual(first["transition_busy_pct"], 100)
-        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 4 + 3 + 10)
+        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 4 + 3 + 3)
 
     def test_busy_expiry_does_not_extend_release_deadline(self):
         def busy(obs):
@@ -412,7 +412,7 @@ class OccupancyQueue(LookupFixture):
         self.assertTrue(first["passed"])
         self.assertEqual(first["transition_vram_used_bytes"], 4363718656)
         self.assertEqual(first["transition_busy_pct"], 19)
-        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 4 + 3 + 10)
+        self.assertGreaterEqual(self.sent[1] - self.sent[0], 5 + 4 + 3 + 3)
 
     def test_busy_expiry_with_persistently_unrecovered_memory_stays_unverified(self):
         def excess(obs):

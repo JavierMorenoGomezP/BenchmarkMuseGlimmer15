@@ -75,7 +75,8 @@ def plan(sleep=False):
             "watchdog_stale_seconds": 4, "power_cap_w": profile()["power_cap_w"],
         },
         "cooling_checks_seconds": list(policy.COOLING_CHECKS),
-        "cooling": "Hottest required sensor <60 C early or <=70 C at 120 s",
+        "cooling": "All five sensors <66 C at a 3 s check within 120 s. Above 85 C at finish, "
+                   "hold 20 s first. Report sensors >65 C in orange after 30 s of waiting.",
         "stop_on": data["stop_on"] + ["resident worker loss or replacement", "incorrect answer"],
         "recovery": "Cancel owned request within 5 s. Observe natural expiry and 3 s stable idle. No unload.",
         "run_directory": f".local/runs/{ID}/<unique-run-id>/",

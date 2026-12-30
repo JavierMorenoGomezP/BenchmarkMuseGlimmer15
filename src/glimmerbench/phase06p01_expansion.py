@@ -259,6 +259,6 @@ def _review_summary(path, inventory, rows):
     return summary(rows, decision)
 
 
-def review(runs):
+def review(runs, emit=print):
     return effort.review_comparison(runs, plan(), scorer_source(), assess, _review_summary, report,
-                                    ("target_input", "fill_percent", "position", "chat_seconds"))
+                                    ("target_input", "fill_percent", "position", "chat_seconds"), emit)

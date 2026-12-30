@@ -1,16 +1,31 @@
 # Session handoff · 2026-12-30
 
-**Next action** — With clients idle, have the client owner [restore the missing temporary Qwen 3.8 lock](protocol.md#sharing-client-locks) and grant the benchmark login read access. Require a fresh preflight with empty blockers before starting [order 08a](#owner-commands). No expansion inference has been sent.
+**Next action** — Check the [08b preview and fresh preflight](#owner-commands) before starting the bounded retrieval run. Keep the 08a evidence intact. No new inference has been sent.
 
-Preflight `6bf55158d4364c1d9bf103971a8b5601` confirmed that only the temporary lock was missing. The Qwen4 lock was accessible. Both boots showed a single screened iGPU display timeout about 0.21 s after driver initialization and no other screened kernel or Ollama faults. The current event at 7.058 s was reviewed for this boot and appears as an advisory. Its cause remains unknown. Investigate any display instability before proceeding.
+## 08b · Retrieval reliability ready
 
-## 08a · Large-window occupancy ready
+The [43-call plan](protocol.md#08b--retrieval-reliability) supersedes the earlier 18-call proposal. It uses 128K context, 39 dynamic requests and four 24,576-token controls. Three fresh lookups at each selected input and effort provide an initial consistency check. The first ETA is about 3 h 10 min. Long generations could make it considerably longer. The wall limit is 12 h. The 512K stop remains an open hardware boundary. A later check showed no resident model and idle VRAM usage. Admission must independently confirm recovery under the shared locks.
 
-The owner selected 192K, 256K and 512K plus a conditional 1M tier. Measure actual prompt occupancy at 25%, 50% and 75% for low, medium, high and xhigh on identical synthetic dictionary lookups. Each effort can use the remaining window for reasoning and visible output, after reserving 512 tokens and accounting for the full input tolerance. The [requested allowances](protocol.md#08a--large-window-occupancy) range from 48,493 to 785,658 tokens. Actual runtime generation limits remain unverified. This tests retrieval under load. Long-program repair quality is still open.
+All 241 offline tests passed. Both preview modes and the pinned predecessor chain verified. A simulated queue exercised all 43 requests, offline rescoring and the optional countdown with a mock. Cooling tests covered the extra hold, temperature warnings, deadline and loss of safe conditions. Live timings and retrieval accuracy remain unknown.
 
-If answers remain short, estimate 3–7 hours for 36 calls or 6–14 hours if all 48 run. Long reasoning could bring the queue to its 24-hour limit before it finishes. Per-call deadlines scale with both input and output. After 512K the runner records the largest measured drop in free VRAM and available host RAM across matched 256K and 512K conditions. To admit 1M it subtracts twice each drop from the respective worst 512K reading. Both projections must stay above the existing warning thresholds and the model must advertise 1M support. A skip is a valid result. The estimate cannot guarantee allocation.
+## 08a · Large-window occupancy stopped
 
-All 225 offline tests passed, including 14 expansion tests. Both previews and the pinned predecessor chain verified offline. Simulations covered a stream above 16K, per-case limits and early runtime length stops. Both gate outcomes, actual prompt sizes, quality misses, headroom stops, model support, evidence changes and opt-in shutdown handling were simulated. Only a live run can establish actual evaluated sizes and feasible windows.
+Owner run `630dfb8942b743489b2609978197ee92` stopped after about 3 h 46 min. Offline review verified all 24 measurements at 192K and 256K, including measured fill, runtime settings and release. Each row used one middle lookup shared across efforts. Correctness requires the exact integer. A limit means the entire dynamic allowance was consumed without a visible answer.
+
+| Window | Fill | Evaluated input | Low | Medium | High | Xhigh | Min free VRAM (GiB) |
+|---|---:|---:|---|---|---|---|---:|
+| 192K | 25% | 49,154 | pass | pass | pass | pass | 4.55 |
+| 192K | 50% | 98,301 | wrong | wrong | pass | limit | 4.30 |
+| 192K | 75% | 147,455 | wrong | pass | wrong | limit | 4.43 |
+| 256K | 25% | 65,534 | pass | pass | pass | pass | 4.15 |
+| 256K | 50% | 131,075 | wrong | pass | limit | wrong | 3.85 |
+| 256K | 75% | 196,609 | wrong | wrong | limit | limit | 4.03 |
+
+Of 24 verified calls, 11 were correct, six returned another key’s value, two returned an incomplete number and five reached the output limit. The five length stops took 1 h 53 min of the 3 h 19 min of completed request time, including one high call with 130,429 generated tokens. Median reported prompt throughput fell from 860 to 617 tok/s between the smallest and largest inputs. Different inputs, output allowances and lookup keys prevent attributing the quality drop to window size alone. Code repair requires a separate evaluation.
+
+**Stop and recovery.** Call 25 requested 524,288 context, 131,072 input and low effort. The runtime confirmed the window. Free VRAM fell to 2.922, 2.902 and 2.902 GiB at 3.9, 4.9 and 5.9 seconds. The third warning stopped the request during prompt processing. The service recorded cancellation at 3,072 tokens. No answer or verified fill was obtained. Between the last 256K and first 512K requests, the journal showed the main GPU KV buffer growing from 936 to 1,872 MiB and the reported compute buffer from 630 to 1,142 MiB. The [conditional 1M decision](protocol.md#conditional-1m-admission) requires 36 verified calls and was never reached.
+
+The first cleanup sample was still below the margin. The same warning streak ended release verification with the worker resident. A later check found zero resident models, the old worker gone and 26.7 MiB VRAM in use. Release during the run remains unverified. Improve bounded observation of recovery after cancellation while preserving stop rules before another memory probe. Across 13,559 samples, minimum available RAM was 26.0 GiB, host and Ollama swap traffic stayed zero and fault counts were unchanged. Junction peaked at 94 °C overall and 84 °C during the stopped case. The configured cap stayed at 272 W. Sampled power peaked at 499 W overall.
 
 ## 08 · Output allowance results
 
@@ -337,7 +352,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Review the completed series and preview the conditional large-window queue offline. Neither sends a chat or requests power-off.
+Review the completed series and preview the new retrieval queue offline. Neither sends a chat or requests power-off.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -351,8 +366,8 @@ python3 -m glimmerbench review phase03p04_matched_windows
 python3 -m glimmerbench review phase04p01_effort
 python3 -m glimmerbench review phase04p01a_harder_repairs
 python3 -m glimmerbench review phase04p02_output
-python3 -m glimmerbench preview phase06p01_expansion
-python3 -m glimmerbench preview phase06p01_expansion --sleep
+python3 -m glimmerbench preview phase06p01a_retrieval
+python3 -m glimmerbench preview phase06p01a_retrieval --sleep
 ```
 
 Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
@@ -368,18 +383,18 @@ done
 python3 -m glimmerbench preflight --wake-gpu
 ```
 
-### Bounded run for order 08a
+### Bounded run for order 08b
 
-After a clean preflight choose one of the two commands below. The evidence guard blocks duplicate runs. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
+Only proceed after an empty blockers list and a stable display. Choose one command. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase06p01_expansion
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase06p01a_retrieval
 ```
 
 Alternatively, request normal power-off after terminal handling and one visible 120-second countdown. This includes failure or pause after queue start.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase06p01_expansion --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase06p01a_retrieval --sleep
 ```
 
 Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels shutdown.
@@ -389,10 +404,10 @@ Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown c
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench review phase06p01_expansion
+python3 -m glimmerbench review phase06p01a_retrieval
 ```
 
-The closing table shows evaluated tokens, measured fill, requested output allowance, largest generated count in each group, correctness at each effort and minimum free VRAM. Check `million_gate.json` for the decision after 36 verified calls. A completed comparison has 36 verified measurements if 1M was skipped or 48 if admitted. A quality miss returns exit 2 on run. Review returns 0 for a complete verified dataset even if some answers missed. Inspect individual latencies, rates and counts in the per-case files and `result.json`. Preserve the directory under `.local/runs/phase06p01_expansion/<run-id>/` and review any interruption before further work.
+The closing table separates the 39 dynamic lookups from the four matched controls. Inspect exact passes, limits, time and generated tokens. A completed queue with quality misses returns exit 2 on run. Review returns 0 for a complete verified dataset. Preserve any interrupted evidence and review recovery before further testing.
 
 ## Earlier cold attempts
 

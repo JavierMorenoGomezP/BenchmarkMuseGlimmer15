@@ -75,7 +75,7 @@ class WindowQueue(LookupFixture):
         shutdown.assert_called_once_with()
         self.verified.assert_called_once_with(self.runs)
         self.assertEqual(self.bodies, [c["request"] for c in windows.plan()["cases"]])
-        self.assertTrue(all(b - a >= 18 for a, b in zip(self.sent, self.sent[1:])))
+        self.assertTrue(all(b - a >= 12 for a, b in zip(self.sent, self.sent[1:])))
         result = json.loads((completed / "result.json").read_text())
         self.assertTrue(result["passed"] and result["input_verified"] and result["headroom"])
         self.assertEqual(result["result"], dict(planned=6, attempted=6, passed=6, exact_answers=6,

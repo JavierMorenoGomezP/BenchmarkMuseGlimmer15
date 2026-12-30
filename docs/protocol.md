@@ -71,7 +71,9 @@ The dedicated GPU hotspot uses `junction-95-100-v2`. Three consecutive samples a
 
 Stop for paging growth, unavailable required telemetry, stale sample (≥4 s), new serious fault, competing client, changed identity, truncated input, invalid stream or any deadline. Set whole-request and whole-queue monotonic deadlines independently of socket inactivity. No token can reset them. On Ctrl+C during execution or a stop, close only the owned connection and bound worker cancellation/join to five seconds. Continue observing idle expiry and recovery. If work might still be running, retain the incomplete evidence and block subsequent work.
 
-Between tests check the hottest required sensor at 10, 30, 50, 70, 90, 110 and 120 s. Continue early only below 60 °C. At 120 s continue at or below 70 °C, stop above it. Watchdog and critical limits remain active during the wait. Reserve sufficient time for cleanup before admitting another case.
+For inter-test cooling, use the CPU, dedicated GPU edge, junction and memory, and integrated GPU edge. A terminal sample or a post-release reading **above 85 °C** adds a monitored 20 s hold before the 120 s cooling window. Otherwise start that window immediately. For cold requests the wait follows verified release. For warm calls preserve residency throughout. Use the independent watchdog samples at 3 s intervals from 3 through 120 s and proceed only when **all five readings are below 66 °C**. If still waiting after 30 s including the hold, print one orange line listing every sensor above 65 °C at the next check. Stop if the last check fails or the temperature rebounds to 66 °C before dispatch. Watchdog, critical limits, locks, zero paging and queue deadlines apply throughout. This replaces the earlier inter-test schedule. Initial admission retains the original checks at 10, 30, 50, 70, 90, 110 and 120 s, below 60 °C early or through 70 °C at 120 s.
+
+Each case announces the estimated local finish time of the whole queue. A suffix such as `+1` counts calendar days from queue start. Distribute the initial estimate by input, effort and output budget. Scale the remaining weights by observed versus expected elapsed time, including release and cooling, with one average case of prior weight. ETA excludes the optional shutdown countdown and never changes the monotonic deadlines.
 
 ## First request and three independent scores
 
@@ -296,6 +298,25 @@ After all 36 measurements verify, compare each of the 12 matched fill and effort
 Write `million_gate.json` before any 1M dispatch. A negative decision completes the 36-call comparison with a documented skip. A positive decision allows the last 12 calls under the same queue deadline and locks. Invalid or missing measurements stop the run. Review recomputes the decision and checks for dispatches beyond the admitted tier. No standalone 1M entry point or automatic retry.
 
 If reasoning stays short, estimate 3–7 hours through 512K or 6–14 hours including 1M. Long generations could exceed these estimates. Bound the queue at 86,400 s including admission and recovery. Each call gets 300 s plus the maximum accepted input divided by 200 and the output allowance divided by 60, rounding each term up. These planning rates give deadlines of 1,848 to 14,708 s. The queue stops before dispatch if the remaining time cannot cover the full call and recovery. The overall bound can end the experiment before all cases run. Reserve 5 s for cancellation and 45 s for verified release. Keep all 08 lock, watchdog, display, thermal, configured 272 W cap, zero paging, >3 GiB free VRAM and cooling gates. Stop and review on any safety or measurement failure. One optional power-off countdown follows finalization. Use the actual fill, effort, correctness, throughput, latency and resource records to identify tested operating limits before proposing more work.
+
+## 08b · Retrieval reliability
+
+The owner selected `phase06p01a_retrieval` at fixed 131,072 context. Test exact middle retrieval at selected sizes and efforts, then compare four matched output allowances. Version `retrieval-v1` requires the exact reviewed 08a stop, the earlier evidence chain, a fresh clean inventory, empty residency and a new 30 s monitored idle baseline. The failed 512K call remains unverified. It contributes no passes and is never retried.
+
+| Target input | Dynamic efforts | Dynamic allowance | Fixed control |
+|---:|---|---:|---|
+| 16,384 | xhigh | 114,160 | — |
+| 32,768 | high, xhigh | 97,760 | xhigh |
+| 65,536 | medium, high, xhigh | 64,959 | xhigh |
+| 81,920 | low, medium, high | 48,559 | high |
+| 98,304 | low, medium, high | 32,158 | high |
+| 104,448 | low | 26,008 | — |
+
+Use three distinct `lookup-v2` fixtures per size. Each uses deterministic six-digit keys and values derived from seed 7900, target and variant. Ask for the value at the middle key. Rotate effort order and use identical prompts within a variant. For variant 2 of the four selected pairs, run both caps adjacently, alternating which comes first. Change only the output allowance in the request. The 39 primary cases share the 08a dynamic formula. The four controls request 24,576 tokens. Keep reasoning and visible tokens within the shared allowance. Stop on premature length termination. A normal length exhaustion at the requested cap is a quality miss.
+
+Use the same pinned model, automatic placement, service default, temperature 0, seed 7900, batch and microbatch 512, one fresh cold chat and 5 s expiry as 08a. Verify actual prompt size within 0.1% and equal across calls of the same size, resident context, rates, runtime controls, prompt hashes and exact integer independently. Count 3/3 as a pass only for those tested prompts. Report misses and limits separately. Compare time, generated count and outcome within each control pair. Use inconsistent results to guide splitting. Avoid ranking efforts from unmatched input sets or extrapolating to code repair.
+
+Estimate 190 minutes, potentially longer with extended reasoning. Use the 08a per-call deadline formula (874–2,285 s), a 43-call maximum and 43,200 s queue deadline, with 5 s for cancellation and 45 s for verified release. Preserve shared locks, iGPU routing, watchdog, thermal limits, zero paging, >3 GiB VRAM, configured 272 W cap, inter-test cooling and per-case evidence. Continue past quality misses only with verified measurements and release. Stop on any resource, deadline, stream, measurement or cleanup failure. No automatic retries or resume. Review the saved attempt before further work. One optional power-off countdown follows finalization.
 
 ## Evidence and comparisons
 
