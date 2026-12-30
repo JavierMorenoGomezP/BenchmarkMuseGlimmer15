@@ -6,11 +6,11 @@ from . import phase00p02_live_guards as guard, phase03p03_windows as windows
 from . import phase03p04_matched_windows as matched, phase04p01_effort as effort
 from . import phase04p01a_harder_repairs as harder, phase04p02_output as output
 from . import phase06p01_expansion as expansion, phase06p01a_retrieval as retrieval
-from . import phase04p03_code_windows as code_windows
+from . import phase04p03_code_windows as code_windows, phase08p01_campaigns as campaigns
 
 GENERATED_PROMPTS = (expansion, retrieval, code_windows)
 COMPARISONS = {module.ID: module for module in (effort, harder, output, *GENERATED_PROMPTS)}
-MEASURED_SERIES = (occupancy.ID, windows.ID, matched.ID, *COMPARISONS)
+MEASURED_SERIES = (occupancy.ID, windows.ID, matched.ID, *COMPARISONS, *campaigns.IDS.values())
 
 
 def check_display(s, label, call_seconds):
@@ -65,7 +65,7 @@ def observe(record, obs):
         raise RuntimeError("Missing VRAM telemetry")
     free = gpu["total"] - gpu["used"]
     record["min_free_vram_bytes"] = min(record.get("min_free_vram_bytes", free), free)
-    if record.get("part") in (expansion.ID, retrieval.ID, code_windows.ID):
+    if record.get("part") in (expansion.ID, retrieval.ID, code_windows.ID, *campaigns.IDS.values()):
         available = obs["host"]["memory_bytes"]["MemAvailable"]
         if type(available) is not int or available <= 0:
             raise RuntimeError("Missing RAM telemetry")

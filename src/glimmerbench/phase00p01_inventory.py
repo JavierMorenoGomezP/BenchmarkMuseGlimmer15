@@ -33,10 +33,10 @@ def components(manifest):
     return sizes
 
 
-def inventory(*, wake_gpu=False):
+def inventory(*, wake_gpu=False, expected_kv=None):
     data = {"id": ID, "observed_utc": datetime.now(timezone.utc).isoformat(), "live_enabled": False}
     issues = guards.lock_access_issues()
-    service, checks = desktop.service()
+    service, checks = desktop.service(expected_kv=expected_kv) if expected_kv else desktop.service()
     issues.extend(checks)
     data["service"] = service
     if service["active"] and service["loopback"]:

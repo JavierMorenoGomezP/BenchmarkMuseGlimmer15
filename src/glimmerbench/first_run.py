@@ -26,9 +26,10 @@ COLD_SERIES = (allocation.ID, *cold_cases.MEASURED_SERIES)
 PAGING_MONITORED = (*paging.IDS, reuse.ID, *COLD_SERIES)
 
 
-def read_answer(response, started, expected="12", *, max_input=512, max_output=first.MAX_OUTPUT):
+def read_answer(response, started, expected="12", *, max_input=512, max_output=first.MAX_OUTPUT,
+                history_probe=False):
     visible = ""
-    tools = thinking = False
+    tools = thinking = truncated = False
     first_visible = None
     size = 0
     final = None
@@ -45,8 +46,12 @@ def read_answer(response, started, expected="12", *, max_input=512, max_output=f
             raise ValueError("Malformed or excessive stream")
         row = json.loads(line)
         message = row["message"]
+        if row.get("truncated"):
+            if not history_probe or row["truncated"] is not True:
+                raise ValueError("Invalid stream truncation")
+            truncated = True
         if (row["model"] != tag or type(row["done"]) is not bool
-                or row.get("error") or row.get("truncated") or message["role"] != "assistant"):
+                or row.get("error") or message["role"] != "assistant"):
             raise ValueError("Invalid stream identity or status")
         chunk = message["content"]
         if chunk and first_visible is None:
@@ -88,13 +93,15 @@ def read_answer(response, started, expected="12", *, max_input=512, max_output=f
                 visible_tokens=counter("visible_token_count"),
                 cached_prompt_tokens=counter("prompt_eval_cached_count" if "prompt_eval_cached_count" in final
                                              else "prompt_cached_count"))
+    if history_probe:
+        result["reported_truncation"] = truncated
     if expected is None:
         # Keep a bounded visible repair in private evidence for deterministic offline rescoring.
         result.update(submission=visible if len(visible) <= 2048 else None, tool_calls=tools)
     return result
 
 
-def request(pipe, parent, body, expected="12", max_input=512, *, socket_timeout=180):
+def request(pipe, parent, body, expected="12", max_input=512, *, socket_timeout=180, history_probe=False):
     guard.child_guard(parent)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -112,7 +119,7 @@ def request(pipe, parent, body, expected="12", max_input=512, *, socket_timeout=
                 raise RuntimeError(f"Ollama returned HTTP {response.status}")
             try:
                 result = read_answer(response, started, expected, max_input=max_input,
-                                     max_output=body["options"]["num_predict"])
+                                     max_output=body["options"]["num_predict"], history_probe=history_probe)
             except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError) as exc:
                 pipe.send(("error", "Interrupted or invalid stream: " + type(exc).__name__))
                 return
@@ -145,6 +152,7 @@ class Supervisor:
         self.case_release = None
         self.release_interrupted = False
         self.dispatched = False
+        self.cancel_check = None
 
     def stop_child(self, child):
         if child is None:
@@ -160,6 +168,8 @@ class Supervisor:
 
     def snapshot(self, deadline, *, tick=None):
         while time.monotonic() < min(deadline, self.deadline, self.last_sample + 4):
+            if self.cancel_check:
+                self.cancel_check()
             if not self.monitor.is_alive():
                 raise RuntimeError("Watchdog exited")
             # A cooling tick may fall between samples. Never skip a queued observation.
@@ -250,7 +260,8 @@ class Supervisor:
         previous = signal.signal(signal.SIGALRM, admission_timeout)
         signal.alarm(90)
         try:
-            self.inventory = inventory.inventory(wake_gpu=True)
+            options = {"expected_kv": self.plan["profile"][0]} if self.plan.get("campaign") else {}
+            self.inventory = inventory.inventory(wake_gpu=True, **options)
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, previous)
@@ -266,7 +277,7 @@ class Supervisor:
             raise RuntimeError("Prior kernel journal unavailable for review")
         if self.plan["id"] == expansion.ID:
             expansion.check_service(self.inventory)
-        elif self.plan["id"] in (windows.ID, matched.ID, *cold_cases.COMPARISONS):
+        elif self.plan["id"] in (windows.ID, matched.ID, *cold_cases.COMPARISONS) or self.plan.get("campaign"):
             windows.check_service(self.inventory)
         self.kernel = self.inventory["current_kernel"]
         self.reader, sender = self.ctx.Pipe(duplex=False)
@@ -439,8 +450,10 @@ class Supervisor:
             worker_args += (expected,)
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             worker_args += (self.plan["max_evaluated_input"],)
-        self.worker = self.ctx.Process(target=request, args=worker_args,
-                                       kwargs={"socket_timeout": self.call_seconds()})
+        worker_options = {"socket_timeout": self.call_seconds()}
+        if self.plan.get("campaign")=="O" and body.get("truncate") is True:
+            worker_options["history_probe"] = True
+        self.worker = self.ctx.Process(target=request, args=worker_args, kwargs=worker_options)
         self.worker.start()
         child.close()
         if not self.channel.poll(min(2, max(0, end - time.monotonic()))):
@@ -461,13 +474,15 @@ class Supervisor:
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
                             repeat_of=self.active_case["repeat_of"], requested_context=self.expected_context)
-        if self.plan["id"] in (matched.ID, *cold_cases.COMPARISONS):
+        if self.plan["id"] in (matched.ID, *cold_cases.COMPARISONS) or self.plan.get("campaign"):
             self.active_case["dispatch_monotonic"] = dispatch["monotonic"]
         self.store.write(f"{label}_dispatch" if label else "dispatch", dispatch)
         if time.monotonic() >= end:
             raise TimeoutError("Dispatch deadline")
         if not self.monitor.is_alive() or time.monotonic() - self.last_sample >= 4:
             raise RuntimeError("Watchdog unavailable before dispatch")
+        if self.cancel_check:
+            self.cancel_check()
         if body["keep_alive"] == "3m":
             self.long_expiry = True
         self.dispatched = True
@@ -478,6 +493,8 @@ class Supervisor:
             if label:
                 self.track_resident(obs)
             self.observe_load(obs)
+            if self.cancel_check:
+                self.cancel_check()
             if self.channel.poll():
                 kind, result = self.channel.recv()
                 if time.monotonic() >= end:
@@ -563,7 +580,8 @@ class Supervisor:
             # when actually counting worker-free time below.
             if (self.plan["id"] in cold_cases.MEASURED_SERIES and self.active_case
                     and (self.active_case.get("normal_stop") or
-                         (self.plan["id"] in cold_cases.COMPARISONS and self.active_case.get("hardware")))
+                         ((self.plan["id"] in cold_cases.COMPARISONS or self.plan.get("campaign"))
+                          and self.active_case.get("hardware")))
                     and self.resident_worker
                     and not self.expired and not obs["resident"] and obs["worker_count"] == 1
                     and obs.get("worker_identity") and obs["worker_identity"] != self.resident_worker
@@ -577,7 +595,8 @@ class Supervisor:
                 self.track_resident(obs, releasing=True)
             else:
                 self.observe_load(obs)
-            if (not issues and (self.loaded or self.plan["id"] in paging.IDLE_PARTS)
+            if (not issues and (self.loaded or self.plan["id"] in paging.IDLE_PARTS
+                               or (self.plan.get("campaign") and self.release_interrupted))
                     and guard.recovered(obs, self.base)):
                 if empty_since is None:
                     empty_since = self.last_sample

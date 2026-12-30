@@ -338,6 +338,10 @@ Plan about 150 minutes using prior cold load, prompt and generation rates plus r
 
 Compare correct counts out of six within each complete cell. Report gains and losses for the same tasks and the median and range of larger minus smaller request times on common successes. Prefer correctness first, then lower latency and the smallest sufficient context if tied. Use 88K only to assess 128K feasibility. If the larger projects lose repairs, compare smaller relevant file selections before recommending an editor limit. Leave the final holdout untouched.
 
+## 08d–08i · 64K campaigns
+
+The [campaign protocol and command guide](campaigns.md) defines the six phase08 parts, their controls, quality tests, conditional dispatches, time limits, service gates and checkpoint rules. Apply the same independent monitoring, baseline, display, cooling, paging, lock and recovery controls as 08c. Use campaign-specific service admission and measured journal settings. Only O deliberately probes the context boundary. No hardware failure triggers a retry.
+
 ## Evidence and comparisons
 
 Use ignored `.local/runs/<experiment-id>/<unique-run-id>/` for the immutable start, per-case events, independent samples and terminal status. Put sanitized decisions and evidence IDs in the register/state. Persist elapsed load, first visible answer and total wall time. Report prompt tokens divided by prompt-eval seconds and generated tokens divided by eval seconds separately. If a counter includes cached inputs, subtract only a separately reported cached count for uncached PP. Unknown cache accounting makes this rate unknown. Report cold/warm status, allocated context, evaluated prompt count, generated count, visible count if exposed, budget, stop reason, output correctness and release status. A byte estimate is only an admission estimate. Verify actual prompt counts, including chat template and history. Reserve 512 tokens beyond input and output in sizing studies.

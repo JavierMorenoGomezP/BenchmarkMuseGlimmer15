@@ -176,7 +176,7 @@ def concerns(s):
     return issues
 
 
-def service():
+def service(*, expected_kv=None):
     raw = command("systemctl", "show", "ollama.service", "-p", "ActiveState", "-p", "MainPID",
                   "-p", "Environment")
     props = dict(line.split("=", 1) for line in (raw or "").splitlines() if "=" in line)
@@ -201,7 +201,7 @@ def service():
     if data["established"] != 0:
         issues.append("Competing client or connection visibility unknown")
     for k, v in {"NO_CLOUD":"1", "NUM_PARALLEL":"1", "MAX_LOADED_MODELS":"1",
-                 "KV_CACHE_TYPE":profile()["configured_kv"]}.items():
+                 "KV_CACHE_TYPE":expected_kv or profile()["configured_kv"]}.items():
         if settings[k] != v:
             issues.append("Unit setting differs or unknown: " + k)
     return data, issues

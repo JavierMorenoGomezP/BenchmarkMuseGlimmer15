@@ -1,12 +1,18 @@
 # Session handoff · 2026-12-30
 
-**Next action** — Preview `phase04p03_code_windows` and use the [owner commands](#owner-commands) after a clean preflight. The [configuration inventory](programming-configuration.md) explains the choices. Keep order 09's unseen holdout separate from tuning.
+**Next action** — Preview [campaign A](campaigns.md) and run it after a clean campaign preflight. Review the matched high and xhigh results and the fresh validation set before adapting any later tasks. E and O are independent of service changes and can be queued with A. Run B, C and D separately under the reviewed service profiles.
 
-## 08c · Programming windows ready offline
+## 08d–08i · 64K campaigns ready offline
 
-The earlier short repairs tied across 32K, 64K and 128K. Order 08c compares six fresh synthetic Python projects with 12K input across all three windows, 40K across the larger two and 88K in 128K alone. Use high effort and 16,384 output throughout. The 36 calls have an initial ETA of 150 minutes and a hard queue bound of 210 minutes including admission and recovery. No live result yet.
+Campaign A has 280 scheduled calls plus at most 36 conditional quality rescues. Its initial ETA is 10 h 24 min with an 18 h limit. Every follow-up and explicit time continuation has a four-hour limit. The benchmark includes paired effort, programming, reasoning, document, input size, sampling, output allowance, draft, batch, KV, attention, overflow and conversation tests. All are synthetic. Scoring uses restricted expression checks and exact predictions. Live results are pending.
 
-Offline checks covered the pinned 08b history, reference solutions, paired prompts, refusal and stop paths, the full simulated queue, offline rescoring and the optional mocked shutdown. The estimated rendered counts were 12,189–12,242, 40,836–40,889 and 90,186–90,239. Live token counts, timing, quality and hardware qualification remain open.
+Offline verification covered combined queues, warm and cold interruption, immutable history, explicit continuation, time accounting, hardware refusal, simulated service profiles and mocked power-off. The 106 distinct scheduled A inputs were estimated within 0.15% using the installed vocabulary. Verify the actual prompt counts during the owner run. No live service or hardware controls were changed.
+
+## 08c · Programming window results
+
+Owner run `373ed9ef699443449bacf91abecb314b` completed 36 verified requests with 33 correct and verified release. Watchdog samples span 1 h 00 min 25 s. Minimum free VRAM was 4.82 GiB and available RAM stayed above 26.19 GiB. Maximum GPU junction, edge and memory were 90, 63 and 82 °C. Peak sampled power was 407 W with the configured 272 W cap. No observed host or service swap traffic.
+
+At 12K input all three windows scored 6/6 in about 52 s median. At 40K both larger windows scored 5/6 in about 84 s. At 88K the 128K window scored 5/6 in 155.5 s. On matched prompts the answers were identical. The three longer cancellation repairs discarded the idle wake time and passed only 922/1,442 checks. No request exhausted 16,384. Choose 64K as the next baseline. Actual input length and relevance still need study.
 
 ## 08b · Retrieval reliability results
 
@@ -371,63 +377,23 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Review the completed series and preview the new programming queue offline. Neither sends a chat or requests power-off.
+See [campaign operations](campaigns.md#terminal-commands) for all commands, including combined runs, prerequisites and pause handling. Use `--sleep` on a run only to request power-off after terminal handling, including failures or pauses.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 --version
-python3 -m glimmerbench profile
-python3 -m unittest discover -s tests -v
-python3 -m glimmerbench review phase03p02_occupancy
-python3 -m glimmerbench review phase03p03_windows
-python3 -m glimmerbench review phase03p04_matched_windows
-python3 -m glimmerbench review phase04p01_effort
-python3 -m glimmerbench review phase04p01a_harder_repairs
-python3 -m glimmerbench review phase04p02_output
-python3 -m glimmerbench review phase06p01a_retrieval
-python3 -m glimmerbench preview phase04p03_code_windows
-python3 -m glimmerbench preview phase04p03_code_windows --sleep
-```
-
-Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
-
-```bash
-id -nG
-ls -l /dev/dri/renderD*
-ls -l /usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/muse-glimmer-1.5/latest
-for boot in -1 0; do
-  journalctl -k -b "$boot" -o short-monotonic --grep='Initialized amdgpu|REG_WAIT|GPU reset|ring .*timeout|GPU fault|oom-kill|Out of memory'
-  journalctl -u ollama -b "$boot" -o short-monotonic --grep='level=ERROR|runner process has terminated|truncat.*input'
-done
-python3 -m glimmerbench preflight --wake-gpu
-```
-
-### Bounded run for order 08c
-
-Choose one run command after the preflight shows an empty blockers list. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
-
-```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p03_code_windows
-```
-
-Alternatively, request normal power-off after terminal handling and one visible 120-second countdown. This includes failure or pause after queue start.
-
-```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p03_code_windows --sleep
-```
-
-Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels shutdown.
-
-### Review offline
-
-```bash
-cd ~/Projects/BenchmarkMuseGlimmer15
-export PYTHONPATH="$PWD/src"
+python3 -m unittest discover -s tests
 python3 -m glimmerbench review phase04p03_code_windows
+python3 -m glimmerbench campaign preview A
+python3 -m glimmerbench campaign preflight A
 ```
 
-The closing table groups results by input and allocated context. Check named misses, paired gains and losses, timing on common successes, rates and minimum free VRAM. A completed queue with quality misses returns exit 2 on run. Review returns 0 for a complete verified dataset. Preserve any interrupted evidence and review recovery before further testing.
+Check for an empty blockers list. Follow the [display review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting the current boot. Keep other clients idle and the iGPU display enabled. The wrapper can delay screen locking.
+
+```bash
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run A
+python3 -m glimmerbench campaign review A
+```
 
 ## Earlier cold attempts
 

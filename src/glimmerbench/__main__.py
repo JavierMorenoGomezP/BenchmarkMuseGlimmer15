@@ -1,5 +1,7 @@
 import argparse
 import json
+import subprocess
+from . import campaign_runner, phase08p01_campaigns as campaigns
 
 from . import first_run, phase00p02_live_guards as guards
 from . import phase02p01_reuse as reuse, paging, display_review, profile, phase00p01_inventory as preflight
@@ -31,7 +33,25 @@ def main(args=None):
                              help="continue a reviewed stop using its phase-specific run ID")
     review = cmds.add_parser("review", help="summarize a saved benchmark queue offline")
     review.add_argument("part", choices=list(series))
+    campaign = cmds.add_parser("campaign", help="bounded 64K studies with explicit checkpoint resume")
+    operations = campaign.add_subparsers(dest="operation", required=True)
+    for operation in ("preview", "preflight", "run", "review"):
+        parser = operations.add_parser(operation, allow_abbrev=False)
+        parser.add_argument("names", nargs="+", choices=list(campaigns.IDS))
+        if operation in ("preview","run"):
+            parser.add_argument("--sleep", action="store_true", help="one power-off countdown after the entire queue")
+        if operation=="run":
+            parser.add_argument("--resume", action="store_true", help="continue a clean, explicitly paused campaign")
     args = cli.parse_args(args)
+    if args.action=="campaign":
+        try:
+            return campaign_runner.command(args)
+        except KeyboardInterrupt:
+            print("Interrupted. Check terminal evidence and verified release before resuming.")
+            return 130
+        except (OSError, EOFError, RuntimeError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
+            print(f"Campaign stopped: {type(exc).__name__}: {exc}")
+            return 2
     if getattr(args, "resume", None) and args.resume not in parents.get(args.part, ()):
         cli.error("--resume requires the reviewed run ID for this experiment")
     if args.action == "review":

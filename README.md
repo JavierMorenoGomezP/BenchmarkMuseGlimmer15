@@ -12,8 +12,8 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase04p03_code_windows
-python3 -m glimmerbench preview phase04p03_code_windows --sleep
+python3 -m glimmerbench campaign preview A
+python3 -m glimmerbench campaign preview A --sleep
 # Review requires the saved local evidence.
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
@@ -22,13 +22,16 @@ python3 -m glimmerbench review phase04p01_effort
 python3 -m glimmerbench review phase04p01a_harder_repairs
 python3 -m glimmerbench review phase04p02_output
 python3 -m glimmerbench review phase06p01a_retrieval
+python3 -m glimmerbench review phase04p03_code_windows
 # Exit 2 is expected for this stopped run.
 python3 -m glimmerbench review phase06p01_expansion
 ```
 
 ## Latest result
 
-The [128K retrieval comparison](docs/state.md#08b--retrieval-reliability-results) verified all 43 calls and release. Medium answered all nine tested 64K–96K lookups correctly. The four matched output controls had the same outcomes as their dynamic counterparts. The next [programming comparison](docs/programming-configuration.md) is ready for an owner run. It tests six multi-file repairs in 32K, 64K and 128K windows with 36 calls and a 3 h 30 min queue limit. See [owner commands](docs/state.md#owner-commands).
+The [programming window study](docs/state.md#08c--programming-window-results) completed 36/36 with 33 correct. At 40K input, 64K and 128K gave identical repairs and nearly identical times. **Start with [campaign A](docs/campaigns.md)** to test 64K high. The campaign guide covers multi-part runs, profile changes, interruption, explicit resume and optional power-off.
+
+The [128K retrieval comparison](docs/state.md#08b--retrieval-reliability-results) verified all 43 calls and release. Medium answered all nine tested 64K–96K lookups correctly. The four matched output controls had the same outcomes as their dynamic counterparts. See the [configuration inventory](docs/programming-configuration.md) for the controls available on this build.
 
 The [large-context test](docs/state.md#08a--large-window-occupancy-stopped) verified 24 calls at 192K and 256K. All eight 25% fill lookups passed, compared with three of 16 at higher fills. The first 512K call stopped below the 3 GiB free VRAM margin. Release was unverified and 1M was never attempted.
 

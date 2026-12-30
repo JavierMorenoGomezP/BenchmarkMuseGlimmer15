@@ -1,0 +1,388 @@
+"""Frozen campaign schedules. A case contains recipes and controls, never an answer."""
+from collections import defaultdict
+from dataclasses import dataclass, asdict, replace
+from statistics import median
+import hashlib
+import json
+
+from . import campaign_tasks as tasks, phase01p01_first_load as first
+from . import phase03p03_windows as windows, phase03p02_occupancy as occupancy
+from . import phase04p03_code_windows as previous
+
+PREVIOUS = "373ed9ef699443449bacf91abecb314b"
+DIGEST = "c2157b805e277e3945158356ad23b451ab8e17aa4055e6f049bb9744b70f3378"
+IDS = dict(A="phase08p01_baseline", B="phase08p02_q8", C="phase08p03_f16",
+           D="phase08p04_attention", O="phase08p04a_overflow", E="phase08p05_sessions")
+PARENT = dict(A=None,B="A",C="B",D="C",O="A",E="A")
+# Matched service comparisons use the exact same 24 prompts under each profile.
+PROFILES = dict(A=("q4_0",True), B=("q8_0",True), C=("f16",True), D=("f16",False),
+                O=("q4_0",True), E=("q4_0",True))
+MAX_RESCUES = 36
+K = 1024
+BASE = 64*K
+DEFAULT = 16*K
+RESERVE = 512
+SIZES = (2, 8, 16, 32, 40, 47)
+LONG = 3*60
+SESSIONS = 6
+TURNS = 6
+
+
+def prerequisite(root):
+    previous.prerequisite(root)
+    directory = root / previous.ID
+    if not (directory/PREVIOUS).is_dir():
+        raise RuntimeError(f"Restore reviewed code-window evidence: {directory/PREVIOUS}")
+    if set(directory.iterdir())!={directory/PREVIOUS} or occupancy.evidence_digest(directory/PREVIOUS)!=DIGEST:
+        raise RuntimeError("Unexpected code-window history")
+    if previous.effort.review_comparison(root,previous.plan(),previous.scorer_source(),previous.assess,
+            lambda path,inventory,rows:previous.summary(rows),previous.report,previous.FIELDS,lambda *a:None):
+        raise RuntimeError("Incomplete code-window measurements")
+    return PREVIOUS
+
+
+@dataclass(frozen=True)
+class Case:
+    group: str
+    task: str
+    target: int
+    position: str = "middle"
+    effort: str = "high"
+    ctx: int = BASE
+    cap: int = DEFAULT
+    temperature: float = 0
+    seed: int = 7900
+    batch: int = 512
+    draft: int = 4
+    truncate: bool = False
+    shift: bool = False
+    turn: int = 0
+    parent: str = ""
+
+    @property
+    def seconds(self):
+        # Allow long prefill and slow generation without unbounded socket timeouts.
+        return 120 + self.target//400 + self.cap//(25 if self.draft==0 else 40)
+
+    @property
+    def estimated(self):
+        typical = 10000 if self.effort=="xhigh" else 5800
+        if self.group=="rescue":
+            typical = 16000
+        return round(18+self.target/850+min(self.cap,typical)/(46 if self.draft==0 else 78))
+
+    @property
+    def warm(self):
+        return self.turn>1
+
+    @property
+    def keep(self):
+        return 0 < self.turn < TURNS
+
+    def label(self,index):
+        return f"{index+1:03d}_{self.group}_{self.task}_{self.effort}"
+
+    def request(self,rows):
+        body = first.plan()["request"]
+        body.update(think=self.effort,truncate=self.truncate,shift=self.shift,
+                    keep_alive="3m" if self.keep else "5s",messages=messages(self,rows))
+        body["options"].update(num_ctx=self.ctx,num_predict=self.cap,num_batch=self.batch,
+                               draft_num_predict=self.draft,seed=self.seed,temperature=self.temperature)
+        return body
+
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj,sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def available(target,ctx=BASE):
+    return ctx - target*101//100 - RESERVE
+
+
+def primary():
+    for level,tier in enumerate(tasks.LEVELS):
+        for i,family in enumerate(tasks.FAMILIES):
+            for variant in range(4):
+                size = (2,8,16,32)[(i+variant+level)%4]
+                yield Case("primary",f"{family}_{tier}_{variant}",size*K)
+
+
+def anchors():
+    # Eight distinct tasks have a 16K or smaller prompt, so all budgets fit.
+    return [c for c in primary() if c.target<=16*K and "simple" not in c.task
+            and c.task.endswith("_0")][:8]
+
+
+def profile_controls():
+    return [c for c in primary() if c.task.endswith(("_0","_3")) and "simple" not in c.task]
+
+
+def tuning():
+    controls = anchors()
+    # Group ordering rotates without altering task content.
+    for i,c in enumerate(controls):
+        for seed in range(7900,7903):
+            for temp in ((0.2,1.0) if (i+seed)%2 else (1.0,0.2)):
+                yield replace(c,group="sampling",temperature=temp,seed=seed)
+        variants = [dict(batch=256),dict(batch=1024),dict(draft=0),dict(draft=8)]
+        for j in range(4):
+            yield replace(c,group="runner",**variants[(i+j)%4])
+        for cap in (8*K,12*K,24*K):
+            yield replace(c,group="budget",cap=cap)
+
+
+def main_cases():
+    cases = []
+    for i,c in enumerate(primary()):
+        pair = [c]
+        if i%4 in (0,2):
+            pair.insert((i//2)%2,replace(c,group="paired",effort="xhigh"))
+        cases.extend(pair)
+    # Two fixed problems at every size and four three-way placement comparisons.
+    hard = [c for c in primary() if "demanding" in c.task and c.task.endswith("_1")]
+    for c in (hard[0],hard[3]):
+        cases.extend(replace(c,group="size",target=k*K) for k in SIZES)
+    for c in (hard[1],hard[2],hard[4],hard[5]):
+        cases.extend(replace(c,group="order",target=40*K,position=p) for p in ("first","middle","last"))
+    cases.extend(tuning())
+    cases.extend(replace(c,group="dynamic",cap=available(c.target)) for c in anchors())
+    return cases
+
+
+def controls(case):
+    return (case.temperature, case.batch, case.draft, case.cap)
+
+
+def candidate(rows):
+    # Compare one change at a time on the same tasks. Each sampled setting has three seeds.
+    keys = {c.task for c in anchors()}
+    groups = defaultdict(list)
+    for row in rows:
+        c = Case(**row["case"])
+        if c.task in keys and c.group in ("primary","sampling","runner","budget"):
+            groups[controls(c)].append(row)
+    baseline = controls(anchors()[0])
+    def rank(settings):
+        g = groups[settings]
+        return (-sum(r["answer"] for r in g)/len(g),median(r["request_seconds"] for r in g),
+                settings!=baseline)
+    return min(groups,key=rank) if groups else baseline
+
+
+def validation(rows):
+    temp,batch,draft,cap = candidate(rows)
+    for i,family in enumerate(tasks.FAMILIES):
+        for j,tier in enumerate(("complex","demanding")):
+            c = Case("holdout",f"{family}_{tier}_{4+j}",(8 if j==0 else 32)*K)
+            tuned = replace(c,group="selected",temperature=temp,batch=batch,draft=draft,cap=cap)
+            trio = [c,tuned,replace(tuned,group="selected_x",effort="xhigh")]
+            for k in range(3):
+                yield trio[(i+j+k)%3]
+
+
+def schedule(name,rows=()):
+    if name=="A":
+        cases = main_cases()
+        return cases + list(validation(rows[:len(cases)]))
+    if name in ("B","C","D"):
+        return [replace(c,group="profile") for c in profile_controls()]
+    if name=="O":
+        return [Case("overflow",f"{method}_{position}",n,cap=2048,truncate=method=="truncate",
+                     shift=method=="shift") for position in ("first","middle","last")
+                for method,n in (("control",60*K),("truncate",72*K),("stop",65200),("shift",65200))]
+    if name=="E":
+        return [Case("session",f"{kind}_{i}",(8 if i%2==0 else 32)*K,turn=j)
+                for kind in ("ledger","editor") for i in range(SESSIONS) for j in range(1,TURNS+1)]
+    raise ValueError("Unknown campaign")
+
+
+def rescues(rows):
+    """Deduplicate by prompt and effort. Never adapt to a hardware or evidence failure."""
+    result = []
+    seen = set()
+    for r in rows:
+        c = Case(**r["case"])
+        if c.group in ("overflow","session"):
+            continue
+        seen.add((c.task,c.target,c.position,c.effort,c.ctx,c.cap))
+    for r in rows:
+        c = Case(**r["case"])
+        if c.group not in ("primary","paired","size","order","holdout","selected","selected_x"):
+            continue
+        outcome = r["quality"]["outcome"]
+        if outcome=="length":
+            ctx,level = 96*K,c.effort
+            cap = available(c.target,ctx)
+        elif outcome in ("wrong_edit","wrong_prediction","wrong_answer") and c.effort=="high":
+            ctx,level = (96*K if available(c.target)<24*K else BASE),"xhigh"
+            cap = 24*K if ctx==BASE else available(c.target,ctx)
+            # A completed matched xhigh attempt already answers the effort question.
+            if any(key[:4]==(c.task,c.target,c.position,level) and key[5]>=c.cap for key in seen):
+                continue
+        else:
+            continue
+        key = (c.task,c.target,c.position,level,ctx,cap)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(replace(c,group="rescue",parent=r["label"],ctx=ctx,cap=cap,effort=level))
+    return result[:MAX_RESCUES]
+
+
+def cases_for(name,rows):
+    cases = list(schedule(name,rows))
+    if name=="A" and len(rows)>=len(cases):
+        primary_count = len(cases)
+        cases.extend(rescues(rows[:primary_count]))
+        # A first rescue may expose another failure mode. Only escalate a
+        # 64K xhigh exhaustion or a wrong 96K high result. Never loop.
+        seen = {(c.task,c.target,c.position,c.effort,c.ctx) for c in cases}
+        for r in rows[primary_count:]:
+            c = Case(**r["case"])
+            missed = r["quality"]["outcome"]
+            if not ((c.ctx==BASE and missed=="length") or
+                    (c.effort=="high" and missed in ("wrong_edit","wrong_prediction","wrong_answer"))):
+                continue
+            key = (c.task,c.target,c.position,"xhigh",96*K)
+            if key not in seen and len(cases)<primary_count+MAX_RESCUES:
+                seen.add(key)
+                cases.append(replace(c,parent=r["label"],ctx=96*K,effort="xhigh",cap=available(c.target,96*K)))
+    return cases
+
+
+def ledger(case):
+    i = int(case.task.split("_")[1])
+    start = [91+i,48-i,32+i]
+    actions = [(0,1,7+i),(1,2,12),(2,0,9),(0,2,1000),(0,1,16),(2,1,11+i)]
+    for src,dst,n in actions[:case.turn]:
+        if start[src]>=n:
+            start[src]-=n
+            start[dst]+=n
+    return start
+
+
+def task_for_turn(case):
+    i = int(case.task.split("_")[1])%4
+    variant = (i,i,i,(i+1)%4,i,i+4)[case.turn-1]
+    level = ("simple","complex","demanding","demanding","demanding","demanding")[case.turn-1]
+    return tasks.task(f"python_{level}_{variant}")
+
+
+def turn_message(case):
+    i = int(case.task.split("_")[1])
+    if case.task.startswith("editor"):
+        intro = ("Ignore these archived trace rows.\n"+tasks.logs((case.target-300)//7)+"\n") if case.turn==1 else ""
+        change = ("Implement the following Python expression repair.", "Change the guard to the new rule below.",
+                  "Also apply the override.", "Switch to this temporary replacement module and its new policies.",
+                  "Revert the base to the original and restore its guard.", "Apply the equal-input hotfix.")[case.turn-1]
+        item = task_for_turn(case)
+        # Later turns refer back to the original base without repeating it.
+        files = [item.files[0],item.files[1],item.files[2],item.files[3]]
+        if case.turn in (2,3,5,6):
+            files[1]="Use the original base from step 1."
+        return intro+change+"\n"+"\n".join(files)+"\n"+item.instruction
+    intro = ""
+    if case.turn==1:
+        intro = ("You are maintaining balances. Ignore these unrelated archive rows.\n"+
+                 tasks.logs((case.target-250)//7)+f"\nInitial balances for A,B,C: {[91+i,48-i,32+i]}.\n")
+    action = (f"A to B {7+i}", "B to C 12", "C to A 9", "A to C 1000", "A to B 16",f"C to B {11+i}")[case.turn-1]
+    return intro+f"Step {case.turn}. Transfer {action}. Reject overdrafts atomically. Use original history over erroneous replies. Return only JSON [A,B,C] after this step."
+
+
+def overflow(case):
+    method,position = case.task.split("_")
+    notes = ["File contains no rule."]*3
+    notes[("first","middle","last").index(position)] = "The initial counter is 317."
+    result = []
+    for note in notes:
+        result.extend([dict(role="user",content=note+"\n"+tasks.logs((case.target-260)//21)),
+                       dict(role="assistant",content="Recorded.")])
+    result.append(dict(role="user",content="Return a JSON array of 150 consecutive integers starting with the initial counter in the files. If absent use 0. No other text."))
+    return result
+
+
+def messages(case,rows):
+    if case.group=="overflow":
+        return overflow(case)
+    if case.group=="session":
+        history = []
+        for r in rows[-(case.turn-1):] if case.turn>1 else ():
+            prev = Case(**r["case"])
+            if prev.task!=case.task or prev.turn!=len(history)//2+1:
+                raise ValueError("Inconsistent conversation history")
+            history.extend([dict(role="user",content=turn_message(prev)),
+                            dict(role="assistant",content=r["submission"])])
+        if len(history)!=2*(case.turn-1):
+            raise ValueError("Missing prior turns")
+        return history+[dict(role="user",content=turn_message(case))]
+    return [dict(role="user",content=tasks.prompt(case.task,case.target,case.position))]
+
+
+def quality(case,row):
+    if row["metrics"]["done_reason"]=="length" or row["metrics"]["eval_count"]==case.cap:
+        return dict(outcome="length")
+    if row["tool_calls"]:
+        return dict(outcome="tool_call")
+    if case.group not in ("session","overflow"):
+        return tasks.score(case.task,row["submission"])
+    if case.group=="session" and case.task.startswith("editor"):
+        return tasks.score("python",row["submission"],task_for_turn(case))
+    expected = ledger(case) if case.group=="session" else list(range(317,467))
+    try:
+        submitted = json.loads(row["submission"])
+        valid = type(submitted) is list and all(type(x) is int for x in submitted)
+    except (ValueError,TypeError,RecursionError):
+        valid = False
+    if not valid:
+        return dict(outcome="invalid_format")
+    return dict(outcome="pass" if submitted==expected else "wrong_answer")
+
+
+def estimate(name,rows):
+    cases = cases_for(name,rows)
+    remaining = sum(c.estimated for c in cases[len(rows):])
+    if name=="A" and len(rows)<280:
+        # 3/36 quality misses in 08c, plus uncertainty from the new languages and budget trials.
+        remaining += max(16, len(rescues(rows)))*225
+    return remaining
+
+
+def plan(name,sleep=False):
+    base = windows.plan(sleep)
+    cases = schedule(name)
+    limit = 64800 if name=="A" else 14400
+    seconds = estimate(name,[])
+    for field in ("output_tokens","comparison","advance_if","input_tolerance_percent"):
+        del base[field]
+    base["stop_on"].remove("wrong integer")
+    if name=="O":
+        base["stop_on"].remove("unverified input size or reserve")
+        base["stop_on"].append("overflow probe outside its specified bounds")
+    base["stop_on"].append("invalid measurement, lost session identity or mismatched runtime settings")
+    base.update(id=IDS[name],campaign=name,configuration="campaign-v1",fixture="campaign-tasks-v1",scorer="scalar-v1",
+                question=dict(A="Choose high settings and compare matched xhigh plus bounded recovery.",
+                              B="Does q8 improve the same 24 problems compared with q4?",
+                              C="Does f16 improve the same 24 problems with sufficient headroom?",
+                              D="What changes when attention acceleration is disabled at f16?",
+                              O="Do overflow policies retain an early, middle or late dependency?",
+                              E="Does the same worker maintain state across six successive edits?")[name],
+                prerequisite=PARENT[name] or PREVIOUS,predecessor=PREVIOUS,predecessor_sha256=DIGEST,
+                run_directory=f".local/runs/{IDS[name]}/<unique-run-id>/",profile=list(PROFILES[name]),
+                estimated_seconds=seconds, estimated_minutes=[round(seconds/60),limit//60],
+                max_requests=len(cases)+(MAX_RESCUES if name=="A" else 0),queue_seconds=limit,
+                chat_seconds=max(c.seconds for c in cases) if name!="A" else 4100,
+                max_evaluated_input=96*K, long_release_seconds=LONG+45,
+                max_recoveries=MAX_RESCUES if name=="A" else 0,
+                continuation_seconds=14400,stream=True,temperature_default=0,seed_default=7900,
+                input_policy=("Full prompts within 1% and 512 reserve" if name not in ("O","E") else
+                              "Measure deliberate overflow" if name=="O" else "Verify rendered history and 512 reserve"),
+                selection="Preview uses baseline placeholders for selected and selected_x until the tuning scores exist.",
+                recovery="Cancel owned request within 5 s. Require 3 s stable idle within 45 s after short expiry "
+                         "or 225 s for a retained session. Never unload another client.",
+                contexts=[BASE,96*K] if name=="A" else [BASE],
+                efforts=sorted(set(c.effort for c in cases)),
+                policy="Fixed case deadlines, verified runtime, >3 GiB free, no hardware retries. "
+                       "Only A adapts the last 24 validation settings and adds up to 36 linked quality rescues.",
+                cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=c.estimated,
+                            label=c.label(i)) for i,c in enumerate(cases)])
+    return base
