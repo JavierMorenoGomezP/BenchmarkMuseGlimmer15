@@ -6,8 +6,10 @@ from . import phase00p02_live_guards as guard, phase03p03_windows as windows
 from . import phase03p04_matched_windows as matched, phase04p01_effort as effort
 from . import phase04p01a_harder_repairs as harder, phase04p02_output as output
 from . import phase06p01_expansion as expansion, phase06p01a_retrieval as retrieval
+from . import phase04p03_code_windows as code_windows
 
-COMPARISONS = {module.ID: module for module in (effort, harder, output, expansion, retrieval)}
+GENERATED_PROMPTS = (expansion, retrieval, code_windows)
+COMPARISONS = {module.ID: module for module in (effort, harder, output, *GENERATED_PROMPTS)}
 MEASURED_SERIES = (occupancy.ID, windows.ID, matched.ID, *COMPARISONS)
 
 
@@ -63,7 +65,7 @@ def observe(record, obs):
         raise RuntimeError("Missing VRAM telemetry")
     free = gpu["total"] - gpu["used"]
     record["min_free_vram_bytes"] = min(record.get("min_free_vram_bytes", free), free)
-    if record.get("part") in (expansion.ID, retrieval.ID):
+    if record.get("part") in (expansion.ID, retrieval.ID, code_windows.ID):
         available = obs["host"]["memory_bytes"]["MemAvailable"]
         if type(available) is not int or available <= 0:
             raise RuntimeError("Missing RAM telemetry")
@@ -114,8 +116,8 @@ def execute(s):
             if comparison is expansion:
                 record.update(target_input=case["target_input"], fill_percent=case["fill_percent"],
                               position=case["position"], chat_seconds=call_seconds, comparison_verified=False)
-            elif comparison is retrieval:
-                record.update({field: case[field] for field in retrieval.FIELDS})
+            elif comparison in (retrieval, code_windows):
+                record.update({field: case[field] for field in comparison.FIELDS})
                 record["comparison_verified"] = False
             elif comparison:
                 record.update(task=case["task"], family=case["family"], round=case["round"],
@@ -127,7 +129,7 @@ def execute(s):
         s.progress.announce(index, label)
         s.active_case = record
         try:
-            body = comparison.request(case) if comparison in (expansion, retrieval) else case["request"]
+            body = comparison.request(case) if comparison in GENERATED_PROMPTS else case["request"]
             response = s.chat(body, label=label, expected=None if comparison else case["expected_visible"])
             record.update(response)
             record["hardware"] = bool(response["normal_stop"] and s.loaded and s.gpu_activity)

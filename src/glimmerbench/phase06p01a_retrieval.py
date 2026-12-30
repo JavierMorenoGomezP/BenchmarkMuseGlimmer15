@@ -217,6 +217,6 @@ def scorer_source():
                     matched.controlled, matched.parse_journal))
 
 
-def review(runs):
+def review(runs, emit=print):
     return effort.review_comparison(runs, plan(), scorer_source(), assess,
-                                    lambda path, inventory, rows: summary(rows), report, FIELDS)
+                                    lambda path, inventory, rows: summary(rows), report, FIELDS, emit)

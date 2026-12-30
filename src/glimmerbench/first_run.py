@@ -85,7 +85,9 @@ def read_answer(response, started, expected="12", *, max_input=512, max_output=f
                 normal_stop=final.get("done_reason") == "stop", metrics=metrics, thinking=thinking,
                 first_visible_seconds=first_visible, request_seconds=time.monotonic()-started,
                 load_seconds=load/1e9 if load is not None else None,
-                visible_tokens=counter("visible_token_count"), cached_prompt_tokens=counter("prompt_cached_count"))
+                visible_tokens=counter("visible_token_count"),
+                cached_prompt_tokens=counter("prompt_eval_cached_count" if "prompt_eval_cached_count" in final
+                                             else "prompt_cached_count"))
     if expected is None:
         # Keep a bounded visible repair in private evidence for deterministic offline rescoring.
         result.update(submission=visible if len(visible) <= 2048 else None, tool_calls=tools)
@@ -648,7 +650,7 @@ class Supervisor:
             summary["paging_delta_at_stop"] = getattr(self, "paging_at_stop", None)
             summary["paging_delta_at_last_sample"] = getattr(self, "paging_delta", None)
         self.store.write("result", summary)
-        if self.plan["id"] in (expansion.ID, cold_cases.retrieval.ID):
+        if cold_cases.COMPARISONS.get(self.plan["id"]) in cold_cases.GENERATED_PROMPTS:
             module = cold_cases.COMPARISONS[self.plan["id"]]
             print(module.report(self.plan, summary, self.store.path), flush=True)
             return

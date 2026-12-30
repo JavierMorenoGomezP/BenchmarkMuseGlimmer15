@@ -12,8 +12,8 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench preview phase06p01a_retrieval
-python3 -m glimmerbench preview phase06p01a_retrieval --sleep
+python3 -m glimmerbench preview phase04p03_code_windows
+python3 -m glimmerbench preview phase04p03_code_windows --sleep
 # Review requires the saved local evidence.
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
@@ -21,13 +21,14 @@ python3 -m glimmerbench review phase03p04_matched_windows
 python3 -m glimmerbench review phase04p01_effort
 python3 -m glimmerbench review phase04p01a_harder_repairs
 python3 -m glimmerbench review phase04p02_output
+python3 -m glimmerbench review phase06p01a_retrieval
 # Exit 2 is expected for this stopped run.
 python3 -m glimmerbench review phase06p01_expansion
 ```
 
-The [next test](docs/state.md#owner-commands) compares 39 dynamic retrieval requests and four matched fixed controls in a 128K window. Progress shows the estimated finish time for the queue. The [protocol](docs/protocol.md#08b--retrieval-reliability) lists each effort and input size.
-
 ## Latest result
+
+The [128K retrieval comparison](docs/state.md#08b--retrieval-reliability-results) verified all 43 calls and release. Medium answered all nine tested 64K–96K lookups correctly. The four matched output controls had the same outcomes as their dynamic counterparts. The next [programming comparison](docs/programming-configuration.md) is ready for an owner run. It tests six multi-file repairs in 32K, 64K and 128K windows with 36 calls and a 3 h 30 min queue limit. See [owner commands](docs/state.md#owner-commands).
 
 The [large-context test](docs/state.md#08a--large-window-occupancy-stopped) verified 24 calls at 192K and 256K. All eight 25% fill lookups passed, compared with three of 16 at higher fills. The first 512K call stopped below the 3 GiB free VRAM margin. Release was unverified and 1M was never attempted.
 

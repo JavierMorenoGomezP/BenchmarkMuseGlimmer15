@@ -1,12 +1,31 @@
 # Session handoff · 2026-12-30
 
-**Next action** — Check the [08b preview and fresh preflight](#owner-commands) before starting the bounded retrieval run. Keep the 08a evidence intact. No new inference has been sent.
+**Next action** — Preview `phase04p03_code_windows` and use the [owner commands](#owner-commands) after a clean preflight. The [configuration inventory](programming-configuration.md) explains the choices. Keep order 09's unseen holdout separate from tuning.
 
-## 08b · Retrieval reliability ready
+## 08c · Programming windows ready offline
 
-The [43-call plan](protocol.md#08b--retrieval-reliability) supersedes the earlier 18-call proposal. It uses 128K context, 39 dynamic requests and four 24,576-token controls. Three fresh lookups at each selected input and effort provide an initial consistency check. The first ETA is about 3 h 10 min. Long generations could make it considerably longer. The wall limit is 12 h. The 512K stop remains an open hardware boundary. A later check showed no resident model and idle VRAM usage. Admission must independently confirm recovery under the shared locks.
+The earlier short repairs tied across 32K, 64K and 128K. Order 08c compares six fresh synthetic Python projects with 12K input across all three windows, 40K across the larger two and 88K in 128K alone. Use high effort and 16,384 output throughout. The 36 calls have an initial ETA of 150 minutes and a hard queue bound of 210 minutes including admission and recovery. No live result yet.
 
-All 241 offline tests passed. Both preview modes and the pinned predecessor chain verified. A simulated queue exercised all 43 requests, offline rescoring and the optional countdown with a mock. Cooling tests covered the extra hold, temperature warnings, deadline and loss of safe conditions. Live timings and retrieval accuracy remain unknown.
+Offline checks covered the pinned 08b history, reference solutions, paired prompts, refusal and stop paths, the full simulated queue, offline rescoring and the optional mocked shutdown. The estimated rendered counts were 12,189–12,242, 40,836–40,889 and 90,186–90,239. Live token counts, timing, quality and hardware qualification remain open.
+
+## 08b · Retrieval reliability results
+
+Owner run `23ac65537d1d48918144ee13e3f9b950` completed all 43 cold requests at 128K with verified inputs, hardware, runtime controls and release. Offline review and an independent check against the generated dictionaries confirmed 35 correct submissions. Five requests exhausted the shared reasoning and answer allowance without visible output. The other three misses returned a value from a different key. These eight misses explain `passed=false`.
+
+| Evaluated input | Low | Medium | High | Xhigh | Dynamic median prompt tok/s |
+|---:|---:|---:|---:|---:|---:|
+| 16,387 | — | — | — | 2/3 | 932 |
+| 32,767 | — | — | 3/3 | 3/3 | 896 |
+| 65,534 | — | 3/3 | 3/3 | 2/3 | 823 |
+| 81,921 | 3/3 | 3/3 | 2/3 | — | 790 |
+| 98,301 | 2/3 | 3/3 | 3/3 | — | 761 |
+| 104,447 | 1/3 | — | — | — | 750 |
+
+The dynamic cases scored 33/39. Over the same nine 64K, 80K and 96K prompts, medium scored 9/9 in 19 min 16 s and high scored 8/9 in 37 min 39 s. One high exhaustion took 16 min 41 s. The median request times were 125.2 and 160.8 s respectively. Medium is the leading candidate for these middle lookups. Three prompts per size cannot establish a general limit. Only low ran at 102K. The earlier 192K-window 96K-input miss on medium used another fixture, so the change in window alone cannot explain the difference.
+
+The four paired 24,576 controls and their dynamic counterparts each scored 2/4. Both allowances returned correct answers with identical generated counts at 32K xhigh and 96K high. Both exhausted at 64K xhigh and 80K high. Dynamic took 37 min 04 s versus 21 min 51 s fixed. Another unpaired 64K xhigh success generated 32,447 tokens, so the four pairs cannot justify a universal fixed cap.
+
+The watchdog logged 10,347 samples over 2 h 52 min 27 s against an initial 3 h 10 min estimate. The five length stops consumed 67 min 31 s of 162 min 30 s request time. Minimum free VRAM was 4.53 GiB and available RAM stayed above 26.22 GiB. The GPU junction, edge and memory peaked at 93, 64 and 82 °C. Sampled power peaked at 495 W with a 272 W configured cap. Peak duration remains unknown. Observed host and service swap traffic was zero, and monitored fault counts were unchanged.
 
 ## 08a · Large-window occupancy stopped
 
@@ -352,7 +371,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-Review the completed series and preview the new retrieval queue offline. Neither sends a chat or requests power-off.
+Review the completed series and preview the new programming queue offline. Neither sends a chat or requests power-off.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
@@ -366,8 +385,9 @@ python3 -m glimmerbench review phase03p04_matched_windows
 python3 -m glimmerbench review phase04p01_effort
 python3 -m glimmerbench review phase04p01a_harder_repairs
 python3 -m glimmerbench review phase04p02_output
-python3 -m glimmerbench preview phase06p01a_retrieval
-python3 -m glimmerbench preview phase06p01a_retrieval --sleep
+python3 -m glimmerbench review phase06p01a_retrieval
+python3 -m glimmerbench preview phase04p03_code_windows
+python3 -m glimmerbench preview phase04p03_code_windows --sleep
 ```
 
 Before the live queue, check access, review both boots for faults and inspect the fresh metadata report. Resolve missing access or unreviewed events before running. For an isolated display startup event, follow the [review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting that boot.
@@ -383,18 +403,18 @@ done
 python3 -m glimmerbench preflight --wake-gpu
 ```
 
-### Bounded run for order 08b
+### Bounded run for order 08c
 
-Only proceed after an empty blockers list and a stable display. Choose one command. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
+Choose one run command after the preflight shows an empty blockers list. Keep the iGPU display on and other clients idle. The GNOME wrapper can delay screen locking, so keep the computer attended. The first command leaves it on.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase06p01a_retrieval
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p03_code_windows
 ```
 
 Alternatively, request normal power-off after terminal handling and one visible 120-second countdown. This includes failure or pause after queue start.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase06p01a_retrieval --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench run phase04p03_code_windows --sleep
 ```
 
 Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown cancels shutdown.
@@ -404,10 +424,10 @@ Ctrl+C during execution pauses and starts cleanup. Ctrl+C during the countdown c
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench review phase06p01a_retrieval
+python3 -m glimmerbench review phase04p03_code_windows
 ```
 
-The closing table separates the 39 dynamic lookups from the four matched controls. Inspect exact passes, limits, time and generated tokens. A completed queue with quality misses returns exit 2 on run. Review returns 0 for a complete verified dataset. Preserve any interrupted evidence and review recovery before further testing.
+The closing table groups results by input and allocated context. Check named misses, paired gains and losses, timing on common successes, rates and minimum free VRAM. A completed queue with quality misses returns exit 2 on run. Review returns 0 for a complete verified dataset. Preserve any interrupted evidence and review recovery before further testing.
 
 ## Earlier cold attempts
 
