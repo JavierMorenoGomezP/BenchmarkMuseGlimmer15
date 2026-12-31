@@ -1,6 +1,27 @@
 # Session handoff · 2026-12-31
 
-**Next action** — Run [F](campaigns.md#terminal-commands) under the current q4_0 service profile. For an unattended batch choose F E O. Review the TypeScript traces, length stops and draft-depth comparisons before changing defaults. B, C and D require separate service profiles.
+**Next action** — [Preview and preflight B C D](campaigns.md#terminal-commands). A separate, owner-started administrator helper can switch the service temporarily and restore it before the optional countdown. The baseline preflight cannot verify the future profiles. B, C and D remain unmeasured.
+
+## 08da, 08i, 08h · Completed confirmation, sessions and overflow
+
+The three owner runs verified all 143 requests and release in 2 h 23 min 18 s. All four campaigns A, F, E and O together have 427 verified measurements across 7 h 46 min 37 s of recorded execution. Pooling accuracy would overweight repeats, rescues and intentional overflow. The three follow-ups had no observed host or service paging, at least 4.98 GiB free VRAM and 25.54 GiB available RAM. GPU junction peaked at 89 °C. These measurements apply to q4_0 with Flash Attention on.
+
+**F** · `8d9a4963cecf4d4db4d1917cbc3d1e00` · 23/32 correct in 60.6 minutes. All eight high draft-4 repeats reproduced A's correctness and generated counts. The sample deliberately includes five baseline misses.
+
+| Effort | Draft | Correct | Median request | Median generation tok/s |
+|---|---:|---:|---:|---:|
+| High | 4 | 3/8 | 96.9 s | 97.8 |
+| High | 8 | 6/8 | 70.3 s | 90.0 |
+| Xhigh | 4 | 7/8 | 102.0 s | 84.1 |
+| Xhigh | 8 | 7/8 | 101.0 s | 93.1 |
+
+At draft 4, xhigh fixed all five high misses, including both Python length stops and the scheduling exhaustion, within the same 16,384-token cap. It lost a TypeScript prediction. At draft 8, xhigh missed the 16K-input Python case instead. Draft 8 fixed four high misses but lost one. The faster overall median at high draft 8 includes fewer length stops. On common passes it was 11.9 seconds slower at the median. Compare the full matrix before choosing a new draft default.
+
+**E** · `62d1e8ab680f4ec899eca773273246cd` · 94/96 turns correct in 57.5 minutes. All 16 sessions stayed resident through six turns. Fifteen were entirely correct. Ledger 24/24, Python 22/24, TypeScript high and xhigh each 24/24. TypeScript median request time was 28.5 s at high and 35.4 s at xhigh. The first Python session exhausted 16,384 on turn 4 during a temporary module change. Turn 5 returned empty visible content on reversion despite a normal stop. Turn 6 passed. The service reported cached tokens on all 80 warm requests. Full prompt counts include reused tokens and overstate fresh prefill throughput.
+
+**O** · `4104e514d17e4103a0cdbde290fc8eff` · 8/15 correct in 25.1 minutes. All marker positions passed at 40,934 and 61,409 input tokens with a 3,072-token allowance. Each 72K history was reduced to about 49,200 measured tokens without an explicit truncation flag. The first marker failed and the others passed. With 65,168 input tokens there were only 368 positions left. All six requests stopped at length after 364–368 generated tokens. No shift was logged even when requested.
+
+**Provisional choice** · Use 65,536 context, high, 16,384 combined reasoning and answer allowance, temperature 0, seed 7900, batch 512, draft 4 and q4_0 with Flash Attention on. Keep shift and truncation off. Prefer around 40K rendered input for routine projects and split before 48,640 actual input tokens with this cap and the 512-token reserve. Use xhigh selectively on hard tracing or reasoning. Check output before carrying it into the next turn. No whole-project qualification or optimal KV precision has yet been established.
 
 ## 08d · Completed 64K baseline
 
@@ -403,23 +424,7 @@ The benchmark login differs from the Qwen owner. This checkout identifies the cl
 
 ## Owner commands
 
-See [campaign operations](campaigns.md#terminal-commands) for all commands, including combined runs, prerequisites and pause handling. Use `--sleep` on a run only to request power-off after terminal handling, including failures or pauses.
-
-```bash
-cd ~/Projects/BenchmarkMuseGlimmer15
-export PYTHONPATH="$PWD/src"
-python3 -m unittest discover -s tests
-python3 -m glimmerbench campaign review A --brief
-python3 -m glimmerbench campaign preview F E O --brief
-python3 -m glimmerbench campaign preflight F E O
-```
-
-Check for an empty blockers list. Follow the [display review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting the current boot. Keep other clients idle and the iGPU display enabled. The wrapper can delay screen locking.
-
-```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run F E O
-python3 -m glimmerbench campaign review F E O --brief
-```
+Follow [the combined queue instructions](campaigns.md#terminal-commands) for preview, preflight, one-use profile setup, run with optional power-off, review and explicit resume. Keep other clients idle and use the iGPU display. Review prior evidence offline with `PYTHONPATH=src python3 -m glimmerbench campaign review A F E O --brief`.
 
 ## Earlier cold attempts
 

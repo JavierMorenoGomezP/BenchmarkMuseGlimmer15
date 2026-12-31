@@ -12,8 +12,8 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-python3 -m glimmerbench campaign preview F E O --brief
-python3 -m glimmerbench campaign preview F E O --brief --sleep
+python3 -m glimmerbench campaign preview B C D --temporary-profiles --brief
+python3 -m glimmerbench campaign preview B C D --temporary-profiles --brief --sleep
 # Review requires the saved local evidence.
 python3 -m glimmerbench campaign review A --brief
 python3 -m glimmerbench review phase03p02_occupancy
@@ -30,7 +30,7 @@ python3 -m glimmerbench review phase06p01_expansion
 
 ## Latest result
 
-The [programming window study](docs/state.md#08c--programming-window-results) completed 36/36 with 33 correct. At 40K input, 64K and 128K gave identical repairs and nearly identical times. The [64K baseline](docs/state.md#08d--completed-64k-baseline) verified 284 calls with 273 correct. **Run [F](docs/campaigns.md) next**, optionally with E and O, to check effort and draft depth on the challenging prompts. The campaign guide covers multi-part runs, profile changes, interruption, explicit resume and optional power-off.
+The [programming window study](docs/state.md#08c--programming-window-results) completed 36/36 with 33 correct. At 40K input, 64K and 128K gave identical repairs and nearly identical times. The [64K baseline](docs/state.md#08d--completed-64k-baseline) verified 284 calls with 273 correct. F scored 23/32 on selected challenges, E scored 94/96 across six-turn conversations and O scored 8/15 including deliberate overflow. **Run [B, C and D](docs/campaigns.md#terminal-commands) next** to measure KV precision and attention. The campaign guide covers multi-part runs, profile changes, interruption, explicit resume and optional power-off.
 
 The [128K retrieval comparison](docs/state.md#08b--retrieval-reliability-results) verified all 43 calls and release. Medium answered all nine tested 64K–96K lookups correctly. The four matched output controls had the same outcomes as their dynamic counterparts. See the [configuration inventory](docs/programming-configuration.md) for the controls available on this build.
 

@@ -34,7 +34,7 @@ class Plan(unittest.TestCase):
         self.assertFalse(runner.resumable("A",dict(data,error="Paging changed"),runner.REVIEWED_SEAL))
 
     def test_preview_offline(self):
-        for names,count in [(["A"],[280]),(["F","E","O"],[32,96,15]),(["B"],[32]),(["C"],[32]),(["D"],[32])]:
+        for names,count in [(["A"],[280]),(["F","E","O"],[32,96,15]),(["B"],[56]),(["C"],[56]),(["D"],[56])]:
             out = io.StringIO()
             with patch("socket.socket",side_effect=AssertionError),patch("subprocess.run",side_effect=AssertionError), \
                     patch.object(plans,"prerequisite",side_effect=AssertionError),redirect_stdout(out):
@@ -45,7 +45,7 @@ class Plan(unittest.TestCase):
                 self.assertEqual(d["queue_seconds"],64800 if name=="A" else 14400)
                 self.assertFalse(d["live_enabled"])
                 if name!="A":
-                    self.assertEqual(d["configuration"],"campaign-v2")
+                    self.assertEqual(d["configuration"],"profile-comparison-v3" if name in "BCD" else "campaign-v2")
                     self.assertEqual(d["baseline_seal"],plans.SEAL_A)
                 self.assertIn("120 seconds",d["shutdown"])
                 self.assertEqual(d["limits"]["step_minimum_free_vram_bytes_exclusive"],3*1024**3)
@@ -90,29 +90,31 @@ class Plan(unittest.TestCase):
         self.assertEqual(len(plans.rescues([result(x,"length") for x in plans.primary()])),36)
 
     def test_followups_match_A_without_duplicate_prompts(self):
-        baseline = plans.schedule("A")
+        baseline = plans.schedule("A")+plans.schedule("F")
         controls = plans.schedule("B")
         seen = set()
         prior,rows = [],[]
         for case in controls:
-            ref = next(c for c in baseline if c.group in ("primary","size","order","holdout")
+            ref = next(c for c in baseline if c.group==("primary" if case.group=="profile" else case.group)
                        and replace(c,group=case.group)==case)
             prompt = plans.fingerprint(plans.messages(case,[]))
-            self.assertNotIn(prompt,seen)
-            seen.add(prompt)
+            self.assertNotIn((case.group,prompt),seen)
+            seen.add((case.group,prompt))
             for dest,c in ((prior,ref),(rows,case)):
                 dest.append(dict(result(c),prompt_sha256=prompt,metrics=dict(prompt_eval_count=c.target)))
-        self.assertEqual(len(seen),32)
+        self.assertEqual(len(seen),56)
+        self.assertEqual(len({h for g,h in seen}),32)
         out = io.StringIO()
         with redirect_stdout(out):
             evidence.compare_profile(prior,rows)
         self.assertIn("24 pairs",out.getvalue())
-        self.assertIn("8 pairs",out.getvalue())
+        self.assertEqual(out.getvalue().count("| 8 pairs"),4)
         rows[-1]["metrics"]["prompt_eval_count"]+=1
         with self.assertRaisesRegex(ValueError,"Unmatched profile"):
             evidence.compare_profile(prior,rows)
         matrix = plans.schedule("F")
-        for i,control in enumerate(controls[24:]):
+        self.assertEqual(matrix,controls[24:])
+        for i,control in enumerate(plans.challenges()):
             four = matrix[i*4:i*4+4]
             self.assertEqual({(c.effort,c.draft) for c in four},
                              {("high",4),("xhigh",4),("high",8),("xhigh",8)})
@@ -270,8 +272,8 @@ class Campaign(LookupFixture):
                     prompt_tokens=48000 if c.truncate else c.target,
                     shift_seen=False,draft=c.draft,kv="q4_0",kv_mib=234,flash=True)
 
-    def short(self):
-        cases = [plans.Case("primary","logic_simple_1",2048),plans.Case("primary","documents_complex_1",8192)]
+    def short(self,group="primary"):
+        cases = [plans.Case(group,"logic_simple_1",2048),plans.Case(group,"documents_complex_1",8192)]
         self.enterContext(patch.object(plans,"schedule",return_value=cases))
         return cases
 
@@ -473,10 +475,10 @@ class Campaign(LookupFixture):
         self.shutdown.assert_not_called()
 
     def test_service_comparisons_and_headroom(self):
-        self.short()
+        self.short("profile")
         self.correct = True
         self.assertEqual(main(["campaign","run","A"]),0)
-        self.enterContext(patch.object(plans,"SEAL_A",runner.history("A")[2]))
+        self.mock_references()
         self.correct = False
         for n in ("B","C","D"):
             kv,attention = plans.PROFILES[n]
@@ -492,3 +494,79 @@ class Campaign(LookupFixture):
                 [dict(min_free_vram_bytes=4*1024**3)],dict(status="completed"),None,1)):
             with self.assertRaisesRegex(RuntimeError,"headroom"):
                 runner.check_parent("C")
+
+
+    def mock_references(self):
+        original = runner.history
+        def history(name):
+            if name in ("A","F"):
+                cases = [replace(c,group="primary") if c.group=="profile" else c
+                         for c in plans.schedule("B") if (c.group=="profile")==(name=="A")]
+                ref = [dict(result(c),prompt_sha256=plans.fingerprint(plans.messages(c,[])),
+                            metrics=dict(prompt_eval_count=c.target)) for c in cases]
+                return (ref,dict(status="completed"),
+                        plans.SEAL_A if name=="A" else plans.SEAL_F,1)
+            return original(name)
+        self.enterContext(patch.object(runner,"history",side_effect=history))
+
+    def mock_profiles(self):
+        self.mock_references()
+        self.events = []
+        client = self.enterContext(patch.object(runner,"ProfileClient")).return_value
+        def change(name):
+            self.events.append(name)
+            kv,attention = plans.PROFILES[name]
+            self.inventory.return_value["service"]["unit_settings"].update(
+                KV_CACHE_TYPE=kv,FLASH_ATTENTION=str(int(attention)))
+        client.switch.side_effect = change
+        client.restore.side_effect = lambda: self.events.append("restore")
+        self.shutdown.side_effect = lambda: self.events.append("poweroff")
+        def settings(*args):
+            kv,attention = plans.PROFILES[self.s.plan["campaign"]]
+            return dict(self.settings(*args),kv=kv,flash=attention)
+        self.enterContext(patch.object(evidence,"settings",side_effect=settings))
+        return client
+
+    def test_combined_profiles(self):
+        self.mock_profiles()
+        args = ["B","C","D","--temporary-profiles"]
+        self.assertEqual(main(["campaign","preview",*args,"--brief","--sleep"]),0)
+        self.assertEqual(self.events,[])
+        self.assertEqual(main(["campaign","run",*args,"--sleep"]),2)
+        self.assertEqual(self.events,["B","C","D","restore","poweroff"])
+        self.assertEqual(len(self.sent),168)
+        self.assertEqual(main(["campaign","review","B","C","D","--brief"]),0)
+
+    def test_profile_pause_resume_skips_completed(self):
+        self.short("profile")
+        self.mock_profiles()
+        args = ["campaign","run","B","C","D","--temporary-profiles"]
+        self.interrupt_at = 4
+        self.assertEqual(main(args+["--sleep"]),130)
+        self.assertEqual(self.events,["B","C","restore","poweroff"])
+        self.assertEqual(main(args+["--resume"]),2)
+        self.assertEqual(self.events[4:],["C","D","restore"])
+        self.assertEqual(len(self.sent),7)
+        self.assertEqual(self.bodies[3],self.bodies[4])
+
+    def test_headroom_stop_before_switch(self):
+        self.short("profile")
+        self.mock_profiles()
+        self.minimum_at(1,4*1024**3)
+        self.assertEqual(main(["campaign","run","B","C","D","--temporary-profiles","--sleep"]),2)
+        self.assertEqual(self.events,["B","restore","poweroff"])
+        self.assertEqual(len(self.sent),2)
+        self.assertIsNone(runner.history("C")[1])
+
+    def test_no_shutdown_on_first_switch_refusal(self):
+        self.short("profile")
+        client = self.mock_profiles()
+        client.switch.side_effect = RuntimeError("Busy")
+        self.assertEqual(main(["campaign","run","B","C","D","--temporary-profiles","--sleep"]),2)
+        self.assertEqual(self.events,["restore"])
+        self.assertFalse(self.sent)
+
+    def test_refuse_unordered_profiles(self):
+        for names in (["D","C"],["B","D"],["F"],["A","B"]):
+            with self.assertRaises(ValueError):
+                runner.validate_selection(names,True)

@@ -13,6 +13,16 @@ PREVIOUS = "373ed9ef699443449bacf91abecb314b"
 DIGEST = "c2157b805e277e3945158356ad23b451ab8e17aa4055e6f049bb9744b70f3378"
 COMPLETED_A = "9ae30c62eb4e43adb6c9a4cbd553a544"
 SEAL_A = "3b3cf0c6815549a49141725bd229b4886edd6cec75e6a7b5a6cb44571b496134"
+COMPLETED_F = "8d9a4963cecf4d4db4d1917cbc3d1e00"
+SEAL_F = "f8913f7e005c1f375f364c19514cafa1bcaea4c128ae71c762d13809e5f25ce0"
+SERVICE_STUDY = ("B","C","D")
+# Rounded request times in schedule order from the 24 A controls and all of F.
+# Reserve 16 seconds per cold call for release and cooling in the initial ETA.
+PROFILE_SECONDS = (
+    29,29,29,33,53,37,15,50,30,16,30,22,102,75,63,45,27,63,36,28,97,36,60,36,
+    41,51,45,53,105,76,117,88,65,99,161,99,95,149,108,57,
+    195,177,104,109,77,90,136,74,114,103,106,171,71,68,75,61,
+)
 IDS = dict(A="phase08p01_baseline", F="phase08p01a_confirmation", B="phase08p02_q8", C="phase08p03_f16",
            D="phase08p04_attention", O="phase08p04a_overflow", E="phase08p05_sessions")
 PARENT = dict(A=None,F="A",B="A",C="B",D="C",O="A",E="A")
@@ -218,8 +228,8 @@ def schedule(name,rows=()):
         return cases + list(validation(rows[:len(cases)]))
     if name=="F":
         return list(confirmation())
-    if name in ("B","C","D"):
-        return [replace(c,group="profile") for c in profile_controls()] + challenges()
+    if name in SERVICE_STUDY:
+        return [replace(c,group="profile") for c in profile_controls()] + list(confirmation())
     if name=="O":
         return [Case("overflow",f"{method}_{position}",n,cap=3072,truncate=method=="truncate",
                      shift=method=="shift") for position in ("first","middle","last")
@@ -381,9 +391,15 @@ def session_quality(case,row):
     return quality(case,row)
 
 
+def case_seconds(name,index,case):
+    if name in SERVICE_STUDY:
+        return PROFILE_SECONDS[index]+16
+    return case.estimated
+
+
 def estimate(name,rows):
     cases = cases_for(name,rows)
-    remaining = sum(c.estimated for c in cases[len(rows):])
+    remaining = sum(case_seconds(name,i,c) for i,c in enumerate(cases) if i>=len(rows))
     if name=="A" and len(rows)<280:
         # 3/36 quality misses in 08c, plus uncertainty from the new languages and budget trials.
         remaining += max(16, len(rescues(rows)))*225
@@ -405,8 +421,8 @@ def plan(name,sleep=False):
     base.update(id=IDS[name],campaign=name,configuration="campaign-v1",fixture="campaign-tasks-v1",scorer="scalar-v1",
                 question=dict(A="Choose high settings and compare matched xhigh plus bounded recovery.",
                               F="On A's challenging inputs, does xhigh or draft 8 improve accuracy at a fixed 16K cap?",
-                              B="Does q8 improve 24 broad controls and eight challenges compared with q4?",
-                              C="Does f16 improve the same 32 problems compared with q8?",
+                              B="Does q8 improve 24 high controls and the 32 effort and draft comparisons against q4?",
+                              C="Does f16 improve the same 56 calls compared with q8?",
                               D="What changes when attention acceleration is disabled at f16?",
                               O="Do overflow policies retain an early, middle or late dependency?",
                               E="Can six-turn sessions retain revisions and trace TypeScript microtasks at high and xhigh?")[name],
@@ -427,7 +443,7 @@ def plan(name,sleep=False):
                 efforts=sorted(set(c.effort for c in cases)),
                 policy="Fixed case deadlines, verified runtime, >3 GiB free, no hardware retries. "
                        "Only A adapts the last 24 validation settings and adds up to 36 linked quality rescues.",
-                cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=c.estimated,
+                cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=case_seconds(name,i,c),
                             label=c.label(i)) for i,c in enumerate(cases)])
     if name!="A":
         base.update(configuration="campaign-v2",fixture="campaign-tasks-v2",contexts=[BASE],
@@ -435,6 +451,10 @@ def plan(name,sleep=False):
                     selection="Fixed follow-up schedule based on reviewed campaign A. No automatic rescues.")
         if name=="E":
             base["scorer"]="session-v2"
+        if name in SERVICE_STUDY:
+            base.update(configuration="profile-comparison-v3",reviewed_confirmation=COMPLETED_F,
+                        confirmation_seal=SEAL_F,
+                        selection="24 controls from A and the complete 32-call matched matrix from F. No rescues.")
         if name=="O":
             base["stop_on"].remove("truncation, invalid stream or unverified release")
             base["stop_on"].append("unexpected truncation, invalid stream or unverified release")

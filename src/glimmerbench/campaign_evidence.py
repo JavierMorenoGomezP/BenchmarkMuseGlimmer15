@@ -194,21 +194,31 @@ def compare(rows,a,b):
     print(f"{a} to {b} | {len(pairs)} pairs | {gain} gains, {loss} losses | median on common passes {timing}")
 
 
-def compare_profile(prior,rows):
-    """Keep broad and deliberately difficult comparisons separate."""
+def profile_pairs(prior,rows):
+    """Each challenge prompt occurs four times. Match its effort and draft arm."""
     references = {}
     for r in prior:
-        if r["case"]["group"] in ("primary","size","order","holdout","profile","challenge"):
-            references.setdefault(r["prompt_sha256"],r)
-    matched = []
+        group = r["case"]["group"]
+        if group=="primary":
+            group = "profile"
+        key = (group,r["prompt_sha256"])
+        if key in references:
+            raise ValueError(f"Duplicate profile reference at {r['label']}")
+        references[key] = r
+    matched = defaultdict(list)
     for r in rows:
-        ref = references.get(r["prompt_sha256"])
-        if (ref is None or dict(ref["case"],group=r["case"]["group"])!=r["case"]
+        group = r["case"]["group"]
+        ref = references.pop((group,r["prompt_sha256"]),None)
+        if (ref is None or dict(ref["case"],group=group)!=r["case"]
                 or ref["metrics"]["prompt_eval_count"]!=r["metrics"]["prompt_eval_count"]):
             raise ValueError(f"Unmatched profile comparison at {r['label']}")
-        matched.append(dict(ref,case=dict(ref["case"],group="reference")))
-    for group in ("profile","challenge"):
-        compare(matched+rows,"reference",group)
+        matched[group].extend((dict(ref,case=dict(ref["case"],group="reference")),r))
+    return matched
+
+
+def compare_profile(prior,rows):
+    for group,pairs in profile_pairs(prior,rows).items():
+        compare(pairs,"reference",group)
 
 
 def report_sessions(rows):
@@ -248,7 +258,7 @@ def report(name,rows,data,verbose=False):
             if right:
                 print(f'Matched {tier} | high {sum(x["answer"] for x in left)}/{len(left)} | '
                       f'xhigh {sum(x["answer"] for x in right)}/{len(right)}')
-    if name=="F":
+    if name=="F" or name in plans.SERVICE_STUDY:
         for a,b in (("high_draft4","xhigh_draft4"),("high_draft8","xhigh_draft8"),
                     ("high_draft4","high_draft8"),("xhigh_draft4","xhigh_draft8")):
             compare(rows,a,b)

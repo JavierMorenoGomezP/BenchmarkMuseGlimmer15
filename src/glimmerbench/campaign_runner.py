@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
+import struct
 import time
 
 from . import campaign_evidence as evidence, phase08p01_campaigns as plans
@@ -113,11 +115,14 @@ def history(name):
     return rows,data,parent,len(attempts)
 
 
-def validate_selection(names):
+def validate_selection(names,temporary=False):
     if len(set(names))!=len(names) or not names:
         raise ValueError("Select each campaign once")
-    if len({plans.PROFILES[n] for n in names})!=1:
-        raise ValueError("These campaigns require different service profiles. Run separately after service review.")
+    if temporary:
+        if any(n not in plans.SERVICE_STUDY for n in names) or "".join(names) not in "BCD":
+            raise ValueError("Temporary profiles require consecutive campaigns in B C D order")
+    elif len({plans.PROFILES[n] for n in names})!=1:
+        raise ValueError("Different service profiles require --temporary-profiles and the separate helper")
     if "A" in names and names[0]!="A":
         raise ValueError("A must precede its follow-ups")
 
@@ -131,11 +136,18 @@ def check_parent(name):
         raise RuntimeError(f"Complete and review {parent} before {name}")
     if parent=="A" and seal!=plans.SEAL_A:
         raise RuntimeError(f"Restore the reviewed campaign A chain ending at {plans.COMPLETED_A}")
+    if name=="B":
+        confirmation,terminal,signature,_ = history("F")
+        if not terminal or terminal["status"]!="completed" or signature!=plans.SEAL_F:
+            raise RuntimeError(f"Restore the reviewed F evidence {plans.COMPLETED_F}")
+        return [r for r in rows if r["case"]["group"]=="primary"] + confirmation
     if name=="C":
         # Conservative extra space for widening both full and local KV buffers.
         required = policy.ADVANCE_FREE_VRAM_BYTES + desktop.GIB
         if min(r["min_free_vram_bytes"] for r in rows)<=required:
             raise RuntimeError("Insufficient measured q8 headroom for f16")
+    if name in ("C","D"):
+        evidence.profile_pairs(check_parent(parent),rows)
     return rows
 
 
@@ -158,11 +170,61 @@ class Attempt(guard.Evidence):
             super().admit()
 
 
+def baseline():
+    report = inventory.inventory(wake_gpu=True,expected_kv="q4_0")
+    evidence.service(report,"A")
+    if report["blockers"]:
+        raise RuntimeError(", ".join(report["blockers"]))
+    workers,foreign = guard.ollama_workers()
+    if workers or foreign:
+        raise RuntimeError("Competing worker before profile switch")
+    return report
+
+
+class ProfileClient:
+    """Unprivileged end of one owner-started, single-use local connection."""
+    def __init__(self):
+        baseline()
+        self.conn = socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+        try:
+            self.conn.settimeout(120)
+            try:
+                self.conn.connect(f"/run/glimmerbench-{os.getuid()}.sock")
+            except (FileNotFoundError,ConnectionRefusedError) as exc:
+                raise RuntimeError("Start the one-use administrator helper in another terminal first") from exc
+            _,uid,_ = struct.unpack("3i",self.conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+            if uid!=0:
+                raise RuntimeError("Profile helper is not administrator-owned")
+        except BaseException:
+            self.conn.close()
+            raise
+
+    def switch(self,name):
+        self.conn.sendall(name.encode())
+        if self.conn.recv(32)!=b"ok":
+            raise RuntimeError(f"Profile switch to {name} failed. Check the helper terminal.")
+
+    def restore(self):
+        try:
+            self.conn.sendall(b"restore")
+            if self.conn.recv(32)!=b"restored":
+                raise RuntimeError("Missing profile restoration confirmation")
+        finally:
+            self.conn.close()
+        service,issues = desktop.service(expected_kv="q4_0")
+        if issues or service["unit_settings"]["FLASH_ATTENTION"] not in (None,"auto","1","true"):
+            raise RuntimeError("Original service profile could not be verified")
+        print("Verified restoration of the original Ollama profile.",flush=True)
+
+
 class Batch:
-    def __init__(self,names,resume,sleep):
+    def __init__(self,names,resume,sleep,temporary=False):
         self.names = names
         self.resume = resume
         self.sleep = sleep
+        self.temporary = temporary
+        self.profiles = None
+        self.restore_error = None
         self.all_correct = True
         self.active = None
         self.started = False
@@ -194,8 +256,22 @@ class Batch:
             try:
                 yield
             finally:
-                self.close()
-                self.restore()
+                self.close_session()
+                if self.restore_error:
+                    raise RuntimeError(self.restore_error)
+
+    def close_session(self):
+        try:
+            self.close()
+        finally:
+            if self.profiles is not None:
+                client,self.profiles = self.profiles,None
+                try:
+                    client.restore()
+                except (OSError,ValueError,RuntimeError,KeyboardInterrupt) as exc:
+                    self.restore_error = f"Profile restoration unverified. Check the helper terminal. {exc}"
+                    print(self.restore_error,flush=True)
+            self.restore()
 
     def restore(self):
         if hasattr(self,"handler"):
@@ -221,13 +297,28 @@ class Batch:
             self.estimates[name] = (remaining_seconds(name,data),plans.estimate(name,rows))
         if not pending or (self.resume and not any(any((guard.ROOT.parent/plans.IDS[n]).glob("*")) for n in names)):
             raise ValueError("No matching campaign to resume")
-        check_parents(pending)
+        if self.temporary:
+            check_parent(pending[0])
+            self.profiles = ProfileClient()
+            # Defer SIGINT while a switch is in flight so its acknowledgement
+            # cannot be mistaken for the subsequent restoration response.
+            self.handler = signal.signal(signal.SIGINT,self.cancel)
+        else:
+            check_parents(pending)
         self.pending = pending
         self.prepare(pending[0])
 
     def prepare(self,name):
         self.name = name
         self.started = False
+        if self.temporary:
+            if name!=self.pending[0]:
+                # Check the completed predecessor and its measured headroom
+                # before changing the service, then repeat full live admission.
+                check_parent(name)
+            self.check()
+            self.profiles.switch(name)
+            self.check()
         self.rows,self.last,self.parent,self.ordinal = history(name)
         self.carried = len(self.rows)
         self.elapsed = self.last["elapsed"] if self.last else 0
@@ -238,6 +329,8 @@ class Batch:
         s = self.s
         s.plan = plans.plan(name,self.sleep)
         s.plan.update(live_enabled=True,mode="live")
+        if self.temporary:
+            s.plan["temporary_profiles"] = list(self.pending)
         # A manual pause retains the original clock. A clean time stop may start
         # a separately invoked four-hour continuation, never an automatic retry.
         if self.last and (not self.resume or not resumable(name,self.last,self.parent)):
@@ -265,8 +358,9 @@ class Batch:
                            boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip()))
         self.started = True
         s.case_release = "verified"
-        if not hasattr(self,"handler"):
+        if self.name==self.pending[0]:
             self.start_time = time.monotonic()
+        if not hasattr(self,"handler"):
             self.handler = signal.signal(signal.SIGINT,self.cancel)
         print(f"Started {s.store.path} | {self.carried} previous measurements",flush=True)
 
@@ -299,7 +393,7 @@ class Batch:
                 self.check()
                 case = cases[len(self.rows)]
                 self.measure(case)
-                self.scale_work += case.estimated
+                self.scale_work += plans.case_seconds(name,len(self.rows)-1,case)
             if name!=self.pending[-1]:
                 self.finish("completed",self.cleanup())
                 self.close()
@@ -444,17 +538,16 @@ class Batch:
         try:
             self.finish(status,release)
         finally:
-            self.close()
-            self.restore()
+            self.close_session()
 
 
 class BudgetStop(TimeoutError):
     pass
 
 
-def run(names,sleep=False,resume=False):
-    validate_selection(names)
-    batch = Batch(names,resume,sleep)
+def run(names,sleep=False,resume=False,temporary=False):
+    validate_selection(names,temporary)
+    batch = Batch(names,resume,sleep,temporary)
     queue.run_queue(names,lock=batch.locked(),admit=batch.admit,start=batch.start,execute=batch.execute,
                     cleanup=batch.cleanup,finalize=batch.finalize,sleep=sleep)
     return 0 if batch.all_correct else 2
@@ -484,7 +577,7 @@ def resume_preview(names, sleep):
                     reviewed_stop=REVIEWED_A if parent == REVIEWED_SEAL else None,
                     queue_seconds=seconds, max_requests=plan["max_requests"]-count,
                     estimated_seconds=estimate, estimated_minutes=[round(estimate/60),int(seconds//60)],
-                    cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=c.estimated,
+                    cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=plans.case_seconds(name,i,c),
                                 label=c.label(i)) for i,c in enumerate(cases) if i>=count])
         pending.append(plan)
     if not started or not pending:
@@ -507,29 +600,47 @@ def command(args):
                 evidence.compare_profile(check_parent(name),rows)
             complete &= data["status"]=="completed"
         return 0 if complete else 2
-    validate_selection(names)
+    validate_selection(names,args.temporary_profiles)
     if args.operation=="preview":
         preview = resume_preview(names,args.sleep) if args.resume else [plans.plan(n,args.sleep) for n in names]
+        if args.temporary_profiles:
+            for plan in preview:
+                plan["temporary_profiles"] = [p["campaign"] for p in preview]
+                plan["restore"] = "One administrator helper. Restore original q4_0 before countdown."
         if args.brief:
             for plan in preview:
                 cases = plan["cases"]
-                print(f'{plan["campaign"]} | {plan.get("carried",0)} carried | {len(cases)} scheduled | '
+                kv,flash = plan["profile"]
+                print(f'{plan["campaign"]} | {kv} flash {"on" if flash else "off"} | '
+                      f'{plan.get("carried",0)} carried | {len(cases)} scheduled | '
                       f'next {cases[0]["label"] if cases else "none"} | '
                       f'~{plan["estimated_minutes"][0]} min | budget {plan["queue_seconds"]/60:.1f} min')
+            if args.temporary_profiles:
+                print(preview[0]["restore"])
             print(f'Queue estimate {round(sum(p["estimated_seconds"] for p in preview)/60)} min. '
                   f'{preview[-1]["shutdown"]}')
             return 0
         print(json.dumps(preview,indent=2))
         return 0
     if args.operation=="preflight":
-        report = inventory.inventory(wake_gpu=True,expected_kv=plans.PROFILES[names[0]][0])
+        selected = resume_preview(names,False) if args.resume else [plans.plan(n) for n in names]
+        pending = [p["campaign"] for p in selected]
+        target = "A" if args.temporary_profiles else pending[0]
+        report = inventory.inventory(wake_gpu=True,expected_kv=plans.PROFILES[target][0])
         try:
-            evidence.service(report,names[0])
+            evidence.service(report,target)
             plans.prerequisite(guard.ROOT.parent)
-            check_parents(names)
+            if args.temporary_profiles:
+                report["deferred_live_checks"] = {n:plans.PROFILES[n] for n in pending}
+                report["profile_helper"] = "One separate administrator session required for the live queue"
+                check_parent(pending[0])
+            else:
+                check_parents(pending)
+            if not args.resume and any(history(n)[1] for n in pending):
+                raise RuntimeError("Existing evidence found. Review before explicit --resume.")
         except (ValueError,RuntimeError,OSError) as exc:
             report["blockers"].append(str(exc))
         print(inventory.save(report))
         print(json.dumps(report,indent=2))
         return 2 if report["blockers"] else 0
-    return run(names,args.sleep,args.resume)
+    return run(names,args.sleep,args.resume,args.temporary_profiles)

@@ -1,0 +1,86 @@
+"""Profile service simulation. Never invoke pkexec, systemctl or the actual unit."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from tools import ollama_profiles as helper
+
+
+class TemporaryProfiles(unittest.TestCase):
+    def setUp(self):
+        self.drop = Path(self.enterContext(tempfile.TemporaryDirectory()))/"unit.d"/"test.conf"
+        self.enterContext(patch.object(helper,"DROP",self.drop))
+        self.enterContext(patch.object(helper,"command",side_effect=AssertionError))
+        self.enterContext(patch.object(helper,"check_process"))
+        self.initial = {helper.KV:"q4_0","OLLAMA_NO_CLOUD":"1"}
+        self.active = self.initial.copy()
+        self.pid = 42
+        self.actions = []
+        def systemctl(*args):
+            self.actions.append(args[0])
+            if args[0]=="daemon-reload":
+                self.active = self.initial.copy()
+                if self.drop.exists():
+                    for line in self.drop.read_text().splitlines()[1:]:
+                        key,value = line.split('"')[1].split("=")
+                        self.active[key] = value
+            elif args==("try-restart",helper.UNIT):
+                self.pid+=1
+            else:
+                raise AssertionError(args)
+        self.enterContext(patch.object(helper,"systemctl",side_effect=systemctl))
+        self.enterContext(patch.object(helper,"settings",side_effect=lambda:self.active.copy()))
+        self.idle = self.enterContext(patch.object(helper,"idle_pid",side_effect=lambda:self.pid))
+        # Pretend only the fixture directory is administrator-owned.
+        original = Path.lstat
+        def lstat(path):
+            info = original(path)
+            if path==self.drop.parent:
+                return Mock(st_uid=0,st_mode=info.st_mode)
+            return info
+        self.enterContext(patch.object(Path,"lstat",lstat))
+
+    def test_restore_after_all_profiles(self):
+        conn = Mock()
+        conn.recv.side_effect = [b"B",b"C",b"D",b"restore"]
+        helper.serve(conn)
+        self.assertEqual(self.actions,["daemon-reload","try-restart"]*4)
+        self.assertFalse(self.drop.exists())
+        self.assertEqual(self.active,self.initial)
+        conn.sendall.assert_called_with(b"restored")
+
+    def test_disconnect_and_invalid_requests_restore(self):
+        for command in (b"",b"D",b"other"):
+            conn = Mock()
+            conn.recv.side_effect = [b"B",command]
+            if command:
+                with self.assertRaises(RuntimeError):
+                    helper.serve(conn)
+            else:
+                helper.serve(conn)
+            self.assertFalse(self.drop.exists())
+            self.assertEqual(self.active,self.initial)
+
+    def test_busy_before_restart_removes_only_own_drop_in(self):
+        session = helper.Profiles()
+        session.switch(b"B")
+        self.idle.side_effect = RuntimeError("foreign worker")
+        with self.assertRaises(RuntimeError):
+            session.restore()
+        self.assertEqual(self.actions.count("try-restart"),1)
+        self.assertFalse(self.drop.exists())
+
+    def test_never_replace_existing_admin_drop_in(self):
+        self.drop.parent.mkdir(mode=0o755)
+        self.drop.write_text("owner configuration")
+        with self.assertRaises(FileExistsError):
+            helper.Profiles().switch(b"B")
+        self.assertEqual(self.drop.read_text(),"owner configuration")
+        self.assertFalse(self.actions)
+
+    def test_reject_unknown_starting_profile(self):
+        self.active[helper.KV]="f16"
+        with self.assertRaises(RuntimeError):
+            helper.Profiles()
+        self.assertFalse(self.actions)
