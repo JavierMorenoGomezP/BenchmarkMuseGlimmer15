@@ -15,7 +15,10 @@ COMPLETED_A = "9ae30c62eb4e43adb6c9a4cbd553a544"
 SEAL_A = "3b3cf0c6815549a49141725bd229b4886edd6cec75e6a7b5a6cb44571b496134"
 COMPLETED_F = "8d9a4963cecf4d4db4d1917cbc3d1e00"
 SEAL_F = "f8913f7e005c1f375f364c19514cafa1bcaea4c128ae71c762d13809e5f25ce0"
-SERVICE_STUDY = ("B","C","D")
+REVIEWED_D = "768fe3bafcc74cbaad484600541ae65c"
+SEAL_D = "47f98e256cd652cd0f7385746f59ff7a2f49e173e3041edcbe930ff1a65b4e48"
+SEAL_C = "33092c66b80959a357af6640261b7bfd08044fd8d5bc258ecd3f533213d8e0c0"
+SERVICE_STUDY = ("B","C","D","D128")
 # Rounded request times in schedule order from the 24 A controls and all of F.
 # Reserve 16 seconds per cold call for release and cooling in the initial ETA.
 PROFILE_SECONDS = (
@@ -24,10 +27,11 @@ PROFILE_SECONDS = (
     195,177,104,109,77,90,136,74,114,103,106,171,71,68,75,61,
 )
 IDS = dict(A="phase08p01_baseline", F="phase08p01a_confirmation", B="phase08p02_q8", C="phase08p03_f16",
-           D="phase08p04_attention", O="phase08p04a_overflow", E="phase08p05_sessions")
-PARENT = dict(A=None,F="A",B="A",C="B",D="C",O="A",E="A")
+           D="phase08p04_attention", O="phase08p04a_overflow", E="phase08p05_sessions",
+           D128="phase08p04b_attention_batch128")
+PARENT = dict(A=None,F="A",B="A",C="B",D="C",O="A",E="A",D128="C")
 # All service profiles keep the broad controls and the same challenge stratum.
-PROFILES = dict(A=("q4_0",True), B=("q8_0",True), C=("f16",True), D=("f16",False),
+PROFILES = dict(A=("q4_0",True), B=("q8_0",True), C=("f16",True), D=("f16",False), D128=("f16",False),
                 O=("q4_0",True), E=("q4_0",True), F=("q4_0",True))
 MAX_RESCUES = 36
 K = 1024
@@ -229,7 +233,8 @@ def schedule(name,rows=()):
     if name=="F":
         return list(confirmation())
     if name in SERVICE_STUDY:
-        return [replace(c,group="profile") for c in profile_controls()] + list(confirmation())
+        cases = [replace(c,group="profile") for c in profile_controls()] + list(confirmation())
+        return [replace(c,batch=128) for c in cases] if name=="D128" else cases
     if name=="O":
         return [Case("overflow",f"{method}_{position}",n,cap=3072,truncate=method=="truncate",
                      shift=method=="shift") for position in ("first","middle","last")
@@ -392,6 +397,9 @@ def session_quality(case,row):
 
 
 def case_seconds(name,index,case):
+    if name=="D128":
+        # Unmeasured attention-off throughput. Allow 50% extra request time to start.
+        return round(1.5*PROFILE_SECONDS[index])+16
     if name in SERVICE_STUDY:
         return PROFILE_SECONDS[index]+16
     return case.estimated
@@ -424,6 +432,7 @@ def plan(name,sleep=False):
                               B="Does q8 improve 24 high controls and the 32 effort and draft comparisons against q4?",
                               C="Does f16 improve the same 56 calls compared with q8?",
                               D="What changes when attention acceleration is disabled at f16?",
+                              D128="Can f16 without Flash Attention sustain the 56 calls at batch 128 with >3 GiB free?",
                               O="Do overflow policies retain an early, middle or late dependency?",
                               E="Can six-turn sessions retain revisions and trace TypeScript microtasks at high and xhigh?")[name],
                 prerequisite=PARENT[name] or PREVIOUS,predecessor=PREVIOUS,predecessor_sha256=DIGEST,
@@ -455,6 +464,10 @@ def plan(name,sleep=False):
             base.update(configuration="profile-comparison-v3",reviewed_confirmation=COMPLETED_F,
                         confirmation_seal=SEAL_F,
                         selection="24 controls from A and the complete 32-call matched matrix from F. No rescues.")
+        if name=="D128":
+            base.update(configuration="attention-batch128-v1",reviewed_stop=REVIEWED_D,
+                        stopped_seal=SEAL_D,reference_seal=SEAL_C,
+                        comparison="C to D128 changes both Flash Attention and batch size (512 to 128).")
         if name=="O":
             base["stop_on"].remove("truncation, invalid stream or unverified release")
             base["stop_on"].append("unexpected truncation, invalid stream or unverified release")

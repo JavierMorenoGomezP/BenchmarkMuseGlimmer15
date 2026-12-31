@@ -24,6 +24,29 @@ def result(case,outcome="pass"):
 
 
 class Plan(unittest.TestCase):
+    def test_attention_retry_is_a_separate_batch_only_change(self):
+        plan = plans.plan("D128")
+        self.assertEqual((plan["max_requests"],plan["queue_seconds"],plan["profile"]),
+                         (56,14400,["f16",False]))
+        self.assertEqual(plan["stopped_seal"],plans.SEAL_D)
+        self.assertNotEqual(plan["id"],plans.IDS["D"])
+        self.assertEqual(plan["limits"]["step_minimum_free_vram_bytes_exclusive"],3*1024**3)
+        self.assertEqual(plans.schedule("D128"),[replace(c,batch=128) for c in plans.schedule("D")])
+        for case in plans.schedule("D128"):
+            self.assertEqual(case.request([])["options"]["num_batch"],128)
+        for temporary in (False,True):
+            with self.assertRaises(ValueError):
+                runner.validate_selection(["D","D128"],temporary)
+
+    def test_attention_retry_binds_both_results_and_cannot_resume_D(self):
+        failed = dict(status="failed",release="unverified",verified=[],error="RuntimeError: Critical memory limit")
+        self.assertFalse(runner.resumable("D",failed,plans.SEAL_D))
+        for c,d,n in (("other",plans.SEAL_D,1),(plans.SEAL_C,"other",1),(plans.SEAL_C,plans.SEAL_D,2)):
+            with patch.object(runner,"history",side_effect=[
+                    ([],dict(status="completed"),c,1),([],failed,d,n)]):
+                with self.assertRaisesRegex(RuntimeError,"original D stop"):
+                    runner.check_parent("D128")
+
     def test_only_reviewed_failed_attempt_can_continue(self):
         data = dict(status="failed",release="unverified",verified=["case"]*128,
                     error="RuntimeError: Temperature rebounded before dispatch",
@@ -557,6 +580,42 @@ class Campaign(LookupFixture):
         self.assertEqual(self.events,["B","C","D","restore","poweroff"])
         self.assertEqual(len(self.sent),168)
         self.assertEqual(main(["campaign","review","B","C","D","--brief"]),0)
+
+    def test_attention_retry_uses_D_helper_and_preserves_resume(self):
+        self.mock_profiles()
+        args = ["campaign","run","D128","--temporary-profiles"]
+        refs = [dict(result(c),prompt_sha256=plans.fingerprint(plans.messages(c,[])),
+                     metrics=dict(prompt_eval_count=c.target)) for c in plans.schedule("C")]
+        with patch.object(runner,"check_parent",return_value=refs):
+            self.interrupt_at = 2
+            self.assertEqual(main(args),130)
+            # The simulated empty answers count as verified quality misses.
+            self.assertEqual(main(args+["--resume"]),2)
+            self.assertEqual(self.summary()["status"],"completed")
+            self.assertEqual(self.events,["D","restore","D","restore"])
+            self.assertEqual(self.bodies[1],self.bodies[2])
+            self.assertEqual(len(self.sent),57)
+            self.assertEqual(main(["campaign","review","D128","--brief"]),0)
+        rows = runner.history("D128")[0]
+        self.assertEqual(len(rows),56)
+        with self.assertRaisesRegex(ValueError,"Unmatched profile"):
+            evidence.profile_pairs(refs,rows)
+        refs[0]["metrics"]["prompt_eval_count"]+=1
+        with self.assertRaisesRegex(ValueError,"Unmatched profile"):
+            evidence.profile_pairs(refs,rows,reduced_batch=True)
+        self.shutdown.assert_not_called()
+
+    def test_attention_retry_keeps_critical_stop_and_blocks_repeat(self):
+        self.mock_profiles()
+        self.minimum_at(1,1370460160)
+        args = ["campaign","run","D128","--temporary-profiles"]
+        with patch.object(runner,"check_parent"):
+            self.assertEqual(main(args),2)
+            self.assertIn("Free VRAM 1.28 GiB",self.summary()["error"])
+            self.assertEqual(main(args+["--resume"]),2)
+        self.assertEqual(len(self.sent),1)
+        self.assertEqual(self.events,["D","restore"])
+        self.shutdown.assert_not_called()
 
     def test_profile_pause_resume_skips_completed(self):
         self.short("profile")

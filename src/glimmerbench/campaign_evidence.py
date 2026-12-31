@@ -194,7 +194,7 @@ def compare(rows,a,b):
     print(f"{a} to {b} | {len(pairs)} pairs | {gain} gains, {loss} losses | median on common passes {timing}")
 
 
-def profile_pairs(prior,rows):
+def profile_pairs(prior,rows,*,reduced_batch=False):
     """Each challenge prompt occurs four times. Match its effort and draft arm."""
     references = {}
     for r in prior:
@@ -209,15 +209,22 @@ def profile_pairs(prior,rows):
     for r in rows:
         group = r["case"]["group"]
         ref = references.pop((group,r["prompt_sha256"]),None)
-        if (ref is None or dict(ref["case"],group=group)!=r["case"]
+        expected = dict(ref["case"],group=group) if ref else {}
+        if reduced_batch and expected.get("batch")==512:
+            expected["batch"] = 128
+        elif reduced_batch:
+            raise ValueError("D128 requires the batch 512 reference from C")
+        if (ref is None or expected!=r["case"]
                 or ref["metrics"]["prompt_eval_count"]!=r["metrics"]["prompt_eval_count"]):
             raise ValueError(f"Unmatched profile comparison at {r['label']}")
         matched[group].extend((dict(ref,case=dict(ref["case"],group="reference")),r))
     return matched
 
 
-def compare_profile(prior,rows):
-    for group,pairs in profile_pairs(prior,rows).items():
+def compare_profile(prior,rows,*,reduced_batch=False):
+    if reduced_batch:
+        print("C to D128 changes both Flash Attention (on to off) and batch size (512 to 128).")
+    for group,pairs in profile_pairs(prior,rows,reduced_batch=reduced_batch).items():
         compare(pairs,"reference",group)
 
 

@@ -1,6 +1,18 @@
 # Session handoff · 2026-12-31
 
-**Next action** — [Preview and preflight C and D](campaigns.md#terminal-commands). The first post-reboot preflight found the missing legacy owner lock and the isolated integrated-display startup event. Follow [lock setup and boot review](protocol.md#sharing-client-locks). Use a new one-use helper only after a clean preflight.
+**Next action** — [Restore and verify the original q4_0 process](campaigns.md#terminal-commands) with all clients idle. Do not retry D or D128.
+
+## 08f–08ha · F16 and attention
+
+C `694cd9e752984da8b566ceaf7e60a36d` completed all 56 measurements with verified release in 79.7 minutes. With Flash Attention enabled, f16 scored 51/56 versus Q8's 54/56 on the same inputs, with two gains and five losses. Minimum free VRAM was 4.32 GiB. Keep Q8 as the provisional 64K choice.
+
+D `768fe3bafcc74cbaad484600541ae65c` stopped during the first cold load with Flash Attention disabled. The journal showed a 4,270 MiB GPU compute buffer versus 452 MiB with acceleration enabled. The main KV buffer remained 832 MiB. Free VRAM dropped to 1.28 GiB, below the 2 GiB immediate stop. Available RAM was 26.77 GiB, full memory PSI was zero and no host or service swap activity was observed. No answer was scored.
+
+The owned request was cancelled before residency appeared. The original release remains unverified because the release check waited for a load that never appeared. The watchdog then recorded 43 consecutive recovered observations spanning 42 seconds with no worker, resident, peer or new fault. The helper restored q4_0. Only this sealed stop with the verified C reference qualifies for a separate D128 attempt. D remains blocked for resume.
+
+D128 `3e144e12cb984d1e8a40f398e211e6db` passed admission. The journal confirms batch and microbatch 128, f16 and Flash Attention disabled. The model became resident at 65,536 context. During prefill the watchdog saw 2.987, 2.908 and 2.813 GiB free in consecutive samples. The third warning cancelled the first request. No answer was scored. The peak observed junction was 66 °C, the cap remained 272 W and no host or service paging was observed.
+
+The next sample showed 2.739 GiB free with the worker and model still present. The same warning streak ended cleanup before stable idle could be verified. The helper removed its temporary override. A subsequent read-only check found no resident model or connected client and about 27 MiB VRAM in use. The loaded systemd unit listed q4_0 but the current Ollama process still had the f16 startup profile. Unit-level preflight alone cannot verify process restoration. Preserve both unverified outcomes. Keep Flash Attention enabled for future 64K qualification and review cleanup handling before any new profile tests.
 
 ## 08e · Q8 result
 

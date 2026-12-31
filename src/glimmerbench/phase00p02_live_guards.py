@@ -200,7 +200,9 @@ def evaluate(obs, baseline, kernel, peer, streaks, *, context=4096, monitor_powe
     free = d["total"] - d["used"]
     if (free <= 2*desktop.GIB or h["memory_bytes"]["MemAvailable"] <= 4*desktop.GIB
             or h["psi_full_avg10"] >= 20):
-        raise RuntimeError("Critical memory limit")
+        raise RuntimeError(f"Critical memory limit. Free VRAM {free/desktop.GIB:.2f} GiB, "
+                           f"available RAM {h['memory_bytes']['MemAvailable']/desktop.GIB:.2f} GiB, "
+                           f"full memory PSI avg10 {h['psi_full_avg10']}%")
     for group, sensor, default in ((d, "edge", 90), (d, "junction", policy.JUNCTION_STOP_C),
                                    (d, "mem", 100), (h["integrated"], "edge", 95)):
         v = group.get(sensor)

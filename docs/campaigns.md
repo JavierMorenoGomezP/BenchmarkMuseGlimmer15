@@ -1,16 +1,36 @@
 # Running the 64K campaigns
 
-[A, F, E, O and B](state.md) are complete. The remaining queue compares the same 56 cases per service profile. Version 3 binds the seals of A and F. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
+[A, F, E, O, B and C](state.md) are complete. D stopped before residency on its first load. D128 stopped during prompt processing. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
 
-| Campaign | Question | Calls | Initial estimate | Maximum | KV / Flash Attention |
-|---|---|---:|---:|---:|---|
-| B, completed | Does q8 improve on q4? | 56 | 76 min actual | 4 h | q8_0 / on |
-| C | Does f16 improve on q8? | 56 | 85 min | 4 h | f16 / on |
-| D | Does disabling Flash Attention help? | 56 | 85 min | 4 h | f16 / off |
+| Campaign | Batch | Verified | Correct | Time | KV / Flash Attention |
+|---|---:|---:|---:|---:|---|
+| B, completed | 512 | 56 | 54 | 76 min | q8_0 / on |
+| C, completed | 512 | 56 | 51 | 80 min | f16 / on |
+| D, stopped | 512 | 0 | — | 1.4 min | f16 / off |
+| D128, stopped | 128 | 0 | — | 41 s | f16 / off |
 
-Remaining queue estimate 2 h 49 min for 112 calls, based on the measured A and F request times plus 16 s per case for release and cooling. The new profiles may differ substantially. Each four-hour budget is independent. Allow additional time for service transitions and optional power-off. A stop ends the invocation. Quality misses remain measurements and can be compared after completion.
+D128 has a four-hour limit and 56 cold requests. The initial ETA allows 50% extra request time over the A and F references plus 16 seconds per case for release and cooling. Throughput without Flash Attention is unknown. A stop ends the invocation. Quality misses remain measurements.
 
 ## Terminal commands
+
+**D128 stopped. Do not resume or rerun it.** Its temporary override was removed but the original q4_0 process still needed restoration at review time. Close other inference clients. Check for an empty model list and no active connections.
+
+```bash
+ollama ps
+ss -Htn state established 'sport = :11434'
+```
+
+If still running the temporary f16 profile, restart only while the service is idle and the configured unit has returned to q4_0. Verify the current process startup log shows `OLLAMA_KV_CACHE_TYPE:q4_0`.
+
+```bash
+sudo systemctl try-restart ollama.service
+pid=$(systemctl show ollama.service -p MainPID --value)
+journalctl -b -u ollama.service "_PID=$pid" -g 'server config' -n 1 -o cat | grep -o 'OLLAMA_KV_CACHE_TYPE:[^ ]*'
+```
+
+### Archived D128 procedure
+
+The commands below document the original attempt. Both D and D128 remain blocked after hardware stops.
 
 Use Bash in the active Ubuntu desktop session. Close other inference clients and keep the integrated display awake. The GNOME wrapper can delay screen locking.
 
@@ -19,11 +39,11 @@ Use Bash in the active Ubuntu desktop session. Close other inference clients and
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench campaign preview C D --temporary-profiles --brief --sleep
-python3 -m glimmerbench campaign preflight C D --temporary-profiles
+python3 -m glimmerbench campaign preview D128 --temporary-profiles --brief
+python3 -m glimmerbench campaign preflight D128 --temporary-profiles
 ```
 
-Look for an empty `blockers` list. Preflight reads metadata and checks the A, F and B evidence. It does not activate the future profiles. The queue checks their effective settings separately during each part. Leave out `--brief` to see the full schedule.
+Look for an empty `blockers` list. Preflight reads metadata and checks the A, F, B and C evidence and the exact reviewed D stop. The queue checks the effective f16 settings after the switch. Leave out `--brief` to see the full schedule.
 
 **2. Start the administrator helper** as the same desktop account in a separate terminal. Inspect [the helper](../tools/ollama_profiles.py) before authorizing it. Run from a trusted checkout. It runs with administrator privileges and can restart the system Ollama service.
 
@@ -32,21 +52,21 @@ cd ~/Projects/BenchmarkMuseGlimmer15
 pkexec /usr/bin/python3 -I -S "$PWD/tools/ollama_profiles.py"
 ```
 
-Approve the local administrator prompt and leave this terminal open. Wait for the ready message. Start the queue within 15 minutes. The helper accepts one local connection from the launching user. It allows consecutive B, C and D settings only, including a suffix for resume. It requires the reviewed q4_0 starting configuration, an idle loopback service, no workers and no other established clients. It uses a temporary systemd drop-in under `/run`, reloads unit definitions and restarts the idle service at each switch. Keep all other clients closed.
+Approve the local administrator prompt and leave this terminal open. Wait for the ready message. Start the queue within 15 minutes. The helper accepts one local connection from the launching user. D128 uses the helper’s existing D profile. The batch size is set in each request. It requires the reviewed q4_0 starting configuration, an idle loopback service, no workers and no other established clients. It uses a temporary systemd drop-in under `/run`, reloads unit definitions and restarts the idle service at each switch. Keep all other clients closed.
 
-**3. Start the combined queue** in the benchmark terminal as your regular user.
+**3. Start D128** in the benchmark terminal as your regular user.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run C D --temporary-profiles --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run D128 --temporary-profiles
 ```
 
-Omit `--sleep` to keep the computer on. The runner verifies the completed predecessor before requesting the next switch. C requires strictly more than 4 GiB free across every B measurement. D requires completed, matched C evidence. All profiles retain the normal 3 GiB progression gate. Each new service gets full admission. After completion, failure or pause, the runner requests restoration before the single shutdown countdown. The helper also attempts restoration on disconnection. It removes only its own override and refuses to restart a busy or replaced process. If restoration is unverified, inspect both terminals and check the service before further work. A forced kill can leave temporary state until reboot. No persistent service unit or authorization policy is installed.
+This invocation leaves the computer on. For optional power-off append `--sleep` to the run command. After completion, failure or pause, the runner requests restoration before any optional countdown. The helper also attempts restoration on disconnection. It removes only its own override and refuses to restart a busy or replaced process. If restoration is unverified, inspect both terminals and check the service before further work. A forced kill can leave temporary state until reboot. No persistent service unit or authorization policy is installed.
 
 **4. Review** after the queue, or after reboot if you opted into shutdown.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
-PYTHONPATH=src python3 -m glimmerbench campaign review B C D --brief
+PYTHONPATH=src python3 -m glimmerbench campaign review B C D128 --brief
 ```
 
 A run with measured quality misses exits 2 even if complete. Review returns 0 for completed verified evidence. Check status and release separately from accuracy.
@@ -60,15 +80,15 @@ After reviewing a clean pause or time stop, repeat steps 1–3 with `--resume` o
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench campaign preview C D --temporary-profiles --resume --brief
-python3 -m glimmerbench campaign preflight C D --temporary-profiles --resume
+python3 -m glimmerbench campaign preview D128 --temporary-profiles --resume --brief
+python3 -m glimmerbench campaign preflight D128 --temporary-profiles --resume
 # Start a new helper in the second terminal before continuing.
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run C D --temporary-profiles --resume --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run D128 --temporary-profiles --resume
 ```
 
 Resume skips completed campaigns and replays every verified case from immutable attempts, including valid wrong answers. The interrupted case runs again. For E the first resumed turn is a fresh load with saved conversation history. It is labelled cold. A pause preserves the part's remaining time, excluding the gap. A **budget** stop means the next full call and recovery could not fit. Only a separate explicit resume starts an additional four-hour part. There is no automatic continuation after the deadline. A hardware fault, damaged history, unverified cleanup or missing terminal record requires review and blocks resume. Never delete evidence to bypass this check.
 
-The [reviewed stop before case 129](state.md#08d--reviewed-stop-before-case-129) is the only failed attempt eligible for explicit continuation. Both the attempt ID and the digest of the complete original evidence must match. The new attempt links to that seal and requires full admission. The historical unverified release stays visible.
+Do not use `D --resume` for the batch-512 memory failure. D128 has its own evidence directory and starts at case 1. The [reviewed stop before case 129](state.md#08d--reviewed-stop-before-case-129) is the only failed attempt eligible for explicit continuation. Both the attempt ID and the digest of the complete original evidence must match. The new attempt links to that seal and requires full admission. The historical unverified release stays visible.
 
 If any sensor returns to 66 °C or above just before dispatch, the campaign keeps the request unsent and waits for another safe three-second check within the original cooling window. The 20-second hot hold, warning and 120-second deadline do not restart. A cold case cancelled before dispatch requires three seconds of stable monitored idle. An unexpected worker or model blocks cleanup verification.
 
@@ -78,11 +98,13 @@ If any sensor returns to 66 °C or above just before dispatch, the campaign keep
 2. **After E**, inspect missed turns and cold restarts. Look for stale rules after module switches, incorrect reversion or TypeScript event ordering. Compare effort by whole session because later prompts include different replies.
 3. **After O**, compare marker recovery by location with the 40K and 60K controls. A shift request alone cannot establish that shifting occurred. Keep both overflow options off for normal work until recovery is demonstrated.
 4. **After B**, compare exact matched results, paired times and minimum VRAM against A. C requires strictly more than 4 GiB measured free across B. This adds 1 GiB of transition headroom to the ordinary 3 GiB gate. A pass permits testing f16 and does not guarantee fit.
-5. **After C**, decide whether the quality or performance justifies spending time on the attention comparison. D uses f16 so a quantized V cache cannot force acceleration on. Review D against C.
+5. **After D128**, compare the full configuration with C. Both batch size and Flash Attention changed. A batch-128 control with attention on is needed for an isolated attention comparison.
 
 For owner-managed service profiles, omit `--temporary-profiles` and select just one of B, C or D. Configure the matching service KV type and Flash Attention setting before its preflight. Shell variables applied only to the client cannot change the active service. Restore q4_0 and Flash Attention on/auto before other experiments.
 
 ## Experiment contract
+
+**D128** (`attention-batch128-v1`) binds the completed C seal and the [reviewed D failure](state.md#08f08ha--f16-and-attention). Repeat D’s 24 controls and 32 challenges at 64K, f16, Flash Attention off. Change only `num_batch` from 512 to 128. Require both batch and microbatch 128 in the runtime log. The first call is the allocation check and counts toward the 56. Require more than 3 GiB free across every case, keep the 2 GiB immediate stop and all common limits. Compare matching prompt hashes, input counts, answers and times against C by effort and draft arm. Preserve the original D result and never carry a failed measurement. If the smaller batch still fails, stop and review the evidence before further testing.
 
 Campaign v1 pins order 08c and revalidates its predecessors. The default is 65,536 context, high effort, 16,384 total generation including reasoning, temperature 0, seed 7900, batch and microbatch 512, draft depth 4, automatic placement, no shift or truncation and 5 s expiry. The actual controls are checked against the service journal and measured inputs. Keep more than 3 GiB free VRAM, zero paging and all [protocol](protocol.md) guards. The watchdog remains active during cooling and cleanup. The maximum chat time in seconds is 120 plus target input divided by 400 and cap divided by 40 (25 without drafting), rounding each quotient down. Reserve 5 s cancellation plus 45 s release or 225 s while retaining a session. No automatic hardware retries.
 

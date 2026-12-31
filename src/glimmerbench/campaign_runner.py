@@ -109,7 +109,8 @@ def history(name):
         seal = digest(path)
         if read(path/"seal.json")!=seal or start["deadline_seconds"]!=deadline:
             raise ValueError(f"Changed evidence or campaign budget at {path}")
-        if seal == REVIEWED_SEAL and path.name != REVIEWED_A:
+        if ((seal == REVIEWED_SEAL and path.name != REVIEWED_A)
+                or (seal == plans.SEAL_D and path.name != plans.REVIEWED_D)):
             raise ValueError("Reviewed campaign attempt moved")
         if (ordinal!=index or start["parent"]!=parent or start["contract"]!=contract
                 or start["name"]!=name or start["carried"]!=len(rows)
@@ -155,6 +156,10 @@ def history(name):
 def validate_selection(names,temporary=False):
     if len(set(names))!=len(names) or not names:
         raise ValueError("Select each campaign once")
+    if "D128" in names:
+        if len(names)!=1:
+            raise ValueError("Run D128 separately after reviewing the D memory stop")
+        return
     if temporary:
         if any(n not in plans.SERVICE_STUDY for n in names) or "".join(names) not in "BCD":
             raise ValueError("Temporary profiles require consecutive campaigns in B C D order")
@@ -183,7 +188,14 @@ def check_parent(name):
         required = policy.ADVANCE_FREE_VRAM_BYTES + desktop.GIB
         if min(r["min_free_vram_bytes"] for r in rows)<=required:
             raise RuntimeError("Insufficient measured q8 headroom for f16")
-    if name in ("C","D"):
+    if name=="D128":
+        # This is a new configuration. Never turn the failed D into a resumable run.
+        _,stop,signature,attempts = history("D")
+        if (seal!=plans.SEAL_C or attempts!=1 or signature!=plans.SEAL_D
+                or not stop or stop["status"]!="failed" or stop["release"]!="unverified"
+                or stop["verified"] or stop["error"]!="RuntimeError: Critical memory limit"):
+            raise RuntimeError(f"D128 requires the reviewed C result and original D stop {plans.REVIEWED_D}")
+    if name in ("C","D","D128"):
         evidence.profile_pairs(check_parent(parent),rows)
     return rows
 
@@ -354,7 +366,7 @@ class Batch:
                 # before changing the service, then repeat full live admission.
                 check_parent(name)
             self.check()
-            self.profiles.switch(name)
+            self.profiles.switch("D" if name=="D128" else name)
             self.check()
         self.rows,self.last,self.parent,self.ordinal = history(name)
         self.carried = len(self.rows)
@@ -611,7 +623,7 @@ def resume_preview(names, sleep):
         plan.update(carried=count, correct=sum(r["answer"] for r in rows),
                     next_case=cases[count].label(count) if count<len(cases) else None,
                     previous_status=data["status"] if data else None,
-                    reviewed_stop=REVIEWED_A if parent == REVIEWED_SEAL else None,
+                    reviewed_stop=REVIEWED_A if parent == REVIEWED_SEAL else plan.get("reviewed_stop"),
                     queue_seconds=seconds, max_requests=plan["max_requests"]-count,
                     estimated_seconds=estimate, estimated_minutes=[round(estimate/60),int(seconds//60)],
                     cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=plans.case_seconds(name,i,c),
@@ -633,8 +645,8 @@ def command(args):
                 complete = False
                 continue
             evidence.report(name,rows,data,verbose=not args.brief)
-            if name in ("B","C","D"):
-                evidence.compare_profile(check_parent(name),rows)
+            if name in plans.SERVICE_STUDY:
+                evidence.compare_profile(check_parent(name),rows,reduced_batch=name=="D128")
             complete &= data["status"]=="completed"
         return 0 if complete else 2
     validate_selection(names,args.temporary_profiles)
@@ -643,11 +655,13 @@ def command(args):
         if args.temporary_profiles:
             for plan in preview:
                 plan["temporary_profiles"] = [p["campaign"] for p in preview]
-                plan["restore"] = "One administrator helper. Restore original q4_0 before countdown."
+                plan["restore"] = "One administrator helper. Restore original q4_0 after the queue."
         if args.brief:
             for plan in preview:
                 cases = plan["cases"]
                 kv,flash = plan["profile"]
+                if plan["campaign"]=="D128":
+                    print(plan["comparison"])
                 print(f'{plan["campaign"]} | {kv} flash {"on" if flash else "off"} | '
                       f'{plan.get("carried",0)} carried | {len(cases)} scheduled | '
                       f'next {cases[0]["label"] if cases else "none"} | '
