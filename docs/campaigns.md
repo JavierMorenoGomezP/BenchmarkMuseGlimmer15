@@ -1,14 +1,14 @@
 # Running the 64K campaigns
 
-[A, F, E and O](state.md) are complete. The remaining queue compares the same 56 cases per service profile. Version 3 binds the seals of A and F. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
+[A, F, E, O and B](state.md) are complete. The remaining queue compares the same 56 cases per service profile. Version 3 binds the seals of A and F. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
 
 | Campaign | Question | Calls | Initial estimate | Maximum | KV / Flash Attention |
 |---|---|---:|---:|---:|---|
-| B | Does q8 improve on q4? | 56 | 85 min | 4 h | q8_0 / on |
+| B, completed | Does q8 improve on q4? | 56 | 76 min actual | 4 h | q8_0 / on |
 | C | Does f16 improve on q8? | 56 | 85 min | 4 h | f16 / on |
 | D | Does disabling Flash Attention help? | 56 | 85 min | 4 h | f16 / off |
 
-Initial queue estimate 4 h 14 min for 168 calls, based on the measured A and F request times plus 16 s per case for release and cooling. The new profiles may differ substantially. Each four-hour budget is independent. Allow additional time for service transitions and optional power-off. A stop ends the invocation. Quality misses remain measurements and can be compared after completion.
+Remaining queue estimate 2 h 49 min for 112 calls, based on the measured A and F request times plus 16 s per case for release and cooling. The new profiles may differ substantially. Each four-hour budget is independent. Allow additional time for service transitions and optional power-off. A stop ends the invocation. Quality misses remain measurements and can be compared after completion.
 
 ## Terminal commands
 
@@ -19,11 +19,11 @@ Use Bash in the active Ubuntu desktop session. Close other inference clients and
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench campaign preview B C D --temporary-profiles --brief --sleep
-python3 -m glimmerbench campaign preflight B C D --temporary-profiles
+python3 -m glimmerbench campaign preview C D --temporary-profiles --brief --sleep
+python3 -m glimmerbench campaign preflight C D --temporary-profiles
 ```
 
-Look for an empty `blockers` list. Preflight reads metadata and the A/F prerequisites. It does not activate the future profiles. The queue checks their effective settings separately during each part. Leave out `--brief` to see the full schedule.
+Look for an empty `blockers` list. Preflight reads metadata and checks the A, F and B evidence. It does not activate the future profiles. The queue checks their effective settings separately during each part. Leave out `--brief` to see the full schedule.
 
 **2. Start the administrator helper** as the same desktop account in a separate terminal. Inspect [the helper](../tools/ollama_profiles.py) before authorizing it. Run from a trusted checkout. It runs with administrator privileges and can restart the system Ollama service.
 
@@ -37,7 +37,7 @@ Approve the local administrator prompt and leave this terminal open. Wait for th
 **3. Start the combined queue** in the benchmark terminal as your regular user.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run B C D --temporary-profiles --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run C D --temporary-profiles --sleep
 ```
 
 Omit `--sleep` to keep the computer on. The runner verifies the completed predecessor before requesting the next switch. C requires strictly more than 4 GiB free across every B measurement. D requires completed, matched C evidence. All profiles retain the normal 3 GiB progression gate. Each new service gets full admission. After completion, failure or pause, the runner requests restoration before the single shutdown countdown. The helper also attempts restoration on disconnection. It removes only its own override and refuses to restart a busy or replaced process. If restoration is unverified, inspect both terminals and check the service before further work. A forced kill can leave temporary state until reboot. No persistent service unit or authorization policy is installed.
@@ -60,10 +60,10 @@ After reviewing a clean pause or time stop, repeat steps 1–3 with `--resume` o
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench campaign preview B C D --temporary-profiles --resume --brief
-python3 -m glimmerbench campaign preflight B C D --temporary-profiles --resume
+python3 -m glimmerbench campaign preview C D --temporary-profiles --resume --brief
+python3 -m glimmerbench campaign preflight C D --temporary-profiles --resume
 # Start a new helper in the second terminal before continuing.
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run B C D --temporary-profiles --resume --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run C D --temporary-profiles --resume --sleep
 ```
 
 Resume skips completed campaigns and replays every verified case from immutable attempts, including valid wrong answers. The interrupted case runs again. For E the first resumed turn is a fresh load with saved conversation history. It is labelled cold. A pause preserves the part's remaining time, excluding the gap. A **budget** stop means the next full call and recovery could not fit. Only a separate explicit resume starts an additional four-hour part. There is no automatic continuation after the deadline. A hardware fault, damaged history, unverified cleanup or missing terminal record requires review and blocks resume. Never delete evidence to bypass this check.

@@ -1,6 +1,6 @@
 # Experiment register
 
-**Orders 08d, 08da, 08i and 08h completed** in the sequence A, F, E, O. Run [B, C and D](campaigns.md#terminal-commands) under the temporary service profiles. C is conditional on B's measured margin. D requires a completed C.
+**Campaign B completed.** The next profile is [C, followed by D](campaigns.md#terminal-commands). B's 4.78 GiB minimum clears the strict >4 GiB gate for C. Review the current boot and lock access before admission.
 
 | Order | Stable ID | Prerequisite | Decision question | Status | Evidence ID | Decision |
 |---:|---|---|---|---|---|---|
@@ -27,7 +27,7 @@
 | 08c | phase04p03_code_windows | Reviewed 08b and intact chain, fresh admission | Which window preserves correct multi-file repairs with 12K, 40K and 88K inputs? | completed | `373ed9ef699443449bacf91abecb314b` | All 36 verified, 33 correct. Same cancellation defect on longer inputs. No matched change in quality across windows. Use 64K for tuning. |
 | 08d | phase08p01_baseline | Reviewed 08c and fresh admission | Which high settings work at 64K, and when does xhigh help? | completed | 3c8480b54db6466a8f0e9ea6402c8586 → 9ae30c62eb4e43adb6c9a4cbd553a544 | A. 284 verified, 273 correct. Keep high, draft 4, batch 512 and 16K output. Confirm the TypeScript gain. |
 | 08da | phase08p01a_confirmation | Reviewed A, q4_0 | Do effort and draft depth change accuracy on difficult prompts? | completed | 8d9a4963cecf4d4db4d1917cbc3d1e00 | F. High 3/8 at draft 4 and 6/8 at draft 8. Xhigh 7/8 at each depth with different misses. Retain all four arms. |
-| 08e | phase08p02_q8 | Reviewed A and F, fresh q8_0 admission | Does q8 improve the matched problems? | ready | — | B v3. Repeat 24 controls and 32 effort and draft trials. Check strict >4 GiB free before C. |
+| 08e | phase08p02_q8 | Reviewed A and F, fresh q8_0 admission | Does q8 improve the matched problems? | completed | 8523ce4a1ed8418bb49e19bcfb05a037 | B v3. Q8 scored 54/56 vs 47/56 with Q4. High with draft 4 scored 32/32. Proceed to C without repeating B. |
 | 08f | phase08p03_f16 | Complete B with >4 GiB free and fresh f16 admission | Does full precision improve on q8? | ready | — | C v3. Repeat the same 56 cases and verify attention on. |
 | 08g | phase08p04_attention | Complete C and f16 with Flash Attention off | How does attention affect quality and time? | ready | — | D v3. Match all 56 C calls. Keep the 3 GiB margin and stop on runtime mismatch. |
 | 08h | phase08p04a_overflow | Complete A, q4_0 | Which facts survive history trimming or shifting? | completed | 4104e514d17e4103a0cdbde290fc8eff | O. Controls 6/6. Trimming lost the early marker. All six near-full calls exhausted. Reserve output explicitly. |

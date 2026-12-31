@@ -56,6 +56,42 @@ def digest(path):
     return plans.fingerprint(files)
 
 
+def admission_verified(start,plan):
+    """Replay the live idle search if the initial inventory saw GPU activity."""
+    inventory = start["inventory"]
+    if inventory["blockers"] == []:
+        return True
+    if inventory["blockers"] != [desktop.GPU_IDLE_ISSUE]:
+        return False
+    busy = inventory["host"]["dedicated"]["busy_pct"]
+    if (not desktop.finite(busy) or not 0 < busy <= 100
+            or desktop.concerns(inventory["host"]) != inventory["blockers"]):
+        return False
+    samples = start["admission_samples"]
+    base = start["baseline"]
+    window,required = plan["idle_window_search_seconds"],plan["quiet_baseline_seconds"]
+    if (not 0 < required <= window or len(samples)<3
+            or samples[0]["gpu_busy_pct"]!=base["dedicated"]["busy_pct"]
+            or samples[0]["available_ram"]!=base["memory_bytes"]["MemAvailable"]):
+        return False
+    previous = quiet_since = None
+    for sample in samples:
+        stamp,busy,ram = sample["monotonic"],sample["gpu_busy_pct"],sample["available_ram"]
+        if (not desktop.finite(stamp) or not desktop.finite(busy) or not 0 <= busy <= 100
+                or (previous is not None and not 0 < stamp-previous < 4)
+                or sample["swap_pages"]!=base["swap_pages"]
+                or not desktop.finite(ram) or ram<=6*desktop.GIB
+                or ram<base["memory_bytes"]["MemAvailable"]-desktop.GIB):
+            return False
+        if busy:
+            quiet_since = None
+        elif quiet_since is None:
+            quiet_since = stamp
+        previous = stamp
+    return (quiet_since is not None and previous-quiet_since >= required
+            and previous-samples[0]["monotonic"] < window)
+
+
 def history(name):
     """Only contiguous, clean and independently reproducible rows can be carried."""
     root = guard.ROOT.parent/plans.IDS[name]
@@ -64,7 +100,8 @@ def history(name):
     parent = None
     data = None
     elapsed = 0
-    deadline = plans.plan(name)["queue_seconds"]
+    plan = plans.plan(name)
+    deadline = plan["queue_seconds"]
     contract = evidence.contract(name)
     for index,(ordinal,path) in enumerate(attempts):
         start = read(path/"start.json")
@@ -76,7 +113,7 @@ def history(name):
             raise ValueError("Reviewed campaign attempt moved")
         if (ordinal!=index or start["parent"]!=parent or start["contract"]!=contract
                 or start["name"]!=name or start["carried"]!=len(rows)
-                or start["inventory"]["blockers"] or start["elapsed"]!=elapsed):
+                or not admission_verified(start,plan) or start["elapsed"]!=elapsed):
             raise ValueError(f"Changed or inconsistent {name} campaign chain at {path}")
         evidence.service(start["inventory"],name)
         if data["verified"] and not (path/"samples.jsonl").stat().st_size:

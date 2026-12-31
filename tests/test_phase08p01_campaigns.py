@@ -277,6 +277,27 @@ class Campaign(LookupFixture):
         self.enterContext(patch.object(plans,"schedule",return_value=cases))
         return cases
 
+    def test_review_requires_proof_of_idle_after_initial_gpu_activity(self):
+        self.short()
+        self.correct = True
+        issue = runner.desktop.GPU_IDLE_ISSUE
+        host = dict(self.host,dedicated=dict(self.host["dedicated"],busy_pct=1))
+        self.inventory.return_value.update(host=host,blockers=[issue])
+        self.assertEqual(main(["campaign","run","A"]),0)
+        self.assertEqual(main(["campaign","review","A","--brief"]),0)
+        start = runner.read(self.s.store.path/"start.json")
+        plan = plans.plan("A")
+        samples = start["admission_samples"]
+        self.assertEqual(start["inventory"]["blockers"],[issue])
+        self.assertTrue(runner.admission_verified(start,plan))
+        for altered in ([],samples[:-1],samples[:5]+samples[9:],
+                        samples[:-1]+[dict(samples[-1],gpu_busy_pct=1)],
+                        samples[:-1]+[dict(samples[-1],available_ram=0)],
+                        samples[:-1]+[dict(samples[-1],swap_pages={"pswpin":1,"pswpout":0})]):
+            self.assertFalse(runner.admission_verified(dict(start,admission_samples=altered),plan))
+        start["inventory"]["blockers"].append("another fault")
+        self.assertFalse(runner.admission_verified(start,plan))
+
     def test_full_simulated_campaign(self):
         self.bad = 1
         out = io.StringIO()

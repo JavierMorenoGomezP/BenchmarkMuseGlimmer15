@@ -1,6 +1,24 @@
 # Session handoff · 2026-12-31
 
-**Next action** — [Preview and preflight B C D](campaigns.md#terminal-commands). A separate, owner-started administrator helper can switch the service temporarily and restore it before the optional countdown. The baseline preflight cannot verify the future profiles. B, C and D remain unmeasured.
+**Next action** — [Preview and preflight C and D](campaigns.md#terminal-commands). The first post-reboot preflight found the missing legacy owner lock and the isolated integrated-display startup event. Follow [lock setup and boot review](protocol.md#sharing-client-locks). Use a new one-use helper only after a clean preflight.
+
+## 08e · Q8 result
+
+Owner run `8523ce4a1ed8418bb49e19bcfb05a037` completed all 56 calls in 75 min 49 s with verified hardware and release. Q8 and Flash Attention on were confirmed. The helper restored q4_0 before shutdown. Neither C nor D started.
+
+The inventory initially measured 1% GPU activity. The live gate then recorded 31 consecutive zero-busy samples across 30.002 s with unchanged swap counters. Historical review previously rejected the initial inventory warning even after that successful idle search. The corrected reviewer checks the saved samples when initial activity was the sole issue. The original evidence and live gates are unchanged. Replay verified the seal, contract, scorer, runtime and all 56 comparisons against A and F.
+
+| Matched group | Q4 correct | Q8 correct | Q8 median request |
+|---|---:|---:|---:|
+| Broad high, draft 4 | 24/24 | 24/24 | 37.9 s |
+| Challenge high, draft 4 | 3/8 | 8/8 | 68.6 s |
+| Challenge xhigh, draft 4 | 7/8 | 8/8 | 69.0 s |
+| Challenge high, draft 8 | 6/8 | 7/8 | 71.5 s |
+| Challenge xhigh, draft 8 | 7/8 | 7/8 | 103.1 s |
+
+Total 54/56 with Q8 against 47/56 with Q4. Nine gains and two regressions. Both Q8 misses exhausted 16,384 tokens at draft 8, on an 8K Python prompt at xhigh and 40K scheduling at high. Across all pairs the summed request time fell from 4,182 to 3,765 seconds while median generation throughput changed from 94.0 to 91.4 tok/s. The reported main KV buffer rose from 234 to 442 MiB. Minimum dedicated headroom fell from 5.01 to 4.78 GiB, still above the threshold for C. No observed host or service paging. Peak GPU junction 92 °C, edge 61 °C and memory 78 °C.
+
+**Current candidate** — 65,536 context, q8_0 KV, Flash Attention on, high, draft 4, batch 512, temperature 0, seed 7900 and 16,384 shared reasoning and output tokens. Keep shift and truncation off. All 32 calls at this exact setting passed. The challenge set was selected from earlier failures. Test fresh multi-file work and warm editing sessions before generalizing the result. The earlier q4_0 session and overflow evidence does not establish Q8 session performance.
 
 ## 08da, 08i, 08h · Completed confirmation, sessions and overflow
 
@@ -21,7 +39,7 @@ At draft 4, xhigh fixed all five high misses, including both Python length stops
 
 **O** · `4104e514d17e4103a0cdbde290fc8eff` · 8/15 correct in 25.1 minutes. All marker positions passed at 40,934 and 61,409 input tokens with a 3,072-token allowance. Each 72K history was reduced to about 49,200 measured tokens without an explicit truncation flag. The first marker failed and the others passed. With 65,168 input tokens there were only 368 positions left. All six requests stopped at length after 364–368 generated tokens. No shift was logged even when requested.
 
-**Provisional choice** · Use 65,536 context, high, 16,384 combined reasoning and answer allowance, temperature 0, seed 7900, batch 512, draft 4 and q4_0 with Flash Attention on. Keep shift and truncation off. Prefer around 40K rendered input for routine projects and split before 48,640 actual input tokens with this cap and the 512-token reserve. Use xhigh selectively on hard tracing or reasoning. Check output before carrying it into the next turn. No whole-project qualification or optimal KV precision has yet been established.
+**Earlier Q4 candidate before B** · Use 65,536 context, high, 16,384 combined reasoning and answer allowance, temperature 0, seed 7900, batch 512, draft 4 and q4_0 with Flash Attention on. Keep shift and truncation off. Prefer around 40K rendered input for routine projects and split before 48,640 actual input tokens with this cap and the 512-token reserve. Use xhigh selectively on hard tracing or reasoning. Check output before carrying it into the next turn. No whole-project qualification or optimal KV precision has yet been established.
 
 ## 08d · Completed 64K baseline
 
