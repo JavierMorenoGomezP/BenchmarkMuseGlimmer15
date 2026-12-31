@@ -1,6 +1,6 @@
 # Experiment register
 
-**Order 08d is ready for an owner run.** The [08c results](state.md#08c--programming-window-results) support a 64K baseline. Run [campaign A](campaigns.md) first. Independent branches after A can be selected in either order. The order numbers preserve the original register and identify dependencies. No execution is implied.
+**Order 08d completed.** Run [F](campaigns.md) next. F, E and O use the existing q4_0 profile and can run in any order. Keep the deliberate overflow probes last when possible. Review B before C and C before D.
 
 | Order | Stable ID | Prerequisite | Decision question | Status | Evidence ID | Decision |
 |---:|---|---|---|---|---|---|
@@ -25,12 +25,13 @@
 | 08a | phase06p01_expansion | Reviewed 08, intact history, fresh admission and model support through 512K | At 25%, 50% and 75% measured fill, which efforts retrieve the middle value at 192K, 256K, 512K and conditionally 1M? | stopped | `630dfb8942b743489b2609978197ee92` | 11/24 correct through 256K. First 512K call crossed the 3 GiB margin. Release unverified. No 1M decision or retry. |
 | 08b | phase06p01a_retrieval | Reviewed 08a, recovery checks and fresh admission | How reliable are selected efforts at 16K–102K input in a 128K window? | completed | `23ac65537d1d48918144ee13e3f9b950` | 43 verified, 33/39 dynamic correct and 2/4 fixed correct. Medium 9/9 at 64K–96K. No outcome changed in the four pairs. Proceed to unseen repairs. |
 | 08c | phase04p03_code_windows | Reviewed 08b and intact chain, fresh admission | Which window preserves correct multi-file repairs with 12K, 40K and 88K inputs? | completed | `373ed9ef699443449bacf91abecb314b` | All 36 verified, 33 correct. Same cancellation defect on longer inputs. No matched change in quality across windows. Use 64K for tuning. |
-| 08d | phase08p01_baseline | Reviewed 08c and fresh admission | Which high settings work at 64K, and when does xhigh help? | ready | — | A. Compare 36 matched efforts, validate the selected setting and score linked rescues separately. |
-| 08e | phase08p02_q8 | Complete A and fresh q8_0 admission | Does q8 improve the matched problems? | ready | — | B. Review accuracy, speed and measured free VRAM before f16. |
-| 08f | phase08p03_f16 | Complete B with >4 GiB free and fresh f16 admission | Does full precision improve on q8? | ready | — | C. Advance only after successful hardware qualification. |
-| 08g | phase08p04_attention | Complete C and f16 with Flash Attention off | How does attention affect quality and time? | ready | — | D. Match C and check effective settings. |
-| 08h | phase08p04a_overflow | Complete A, q4_0 | Which facts survive history trimming or shifting? | ready | — | O. Isolate deliberate overflow from programming scores. |
-| 08i | phase08p05_sessions | Complete A, q4_0 | Does a resident worker retain revisions and correct state? | ready | — | E. Review cold restarts independently of uninterrupted sessions. |
+| 08d | phase08p01_baseline | Reviewed 08c and fresh admission | Which high settings work at 64K, and when does xhigh help? | completed | 3c8480b54db6466a8f0e9ea6402c8586 → 9ae30c62eb4e43adb6c9a4cbd553a544 | A. 284 verified, 273 correct. Keep high, draft 4, batch 512 and 16K output. Confirm the TypeScript gain. |
+| 08da | phase08p01a_confirmation | Reviewed A, q4_0 | Do effort and draft depth change accuracy on eight difficult or matched control prompts? | ready | — | F. Cross high and xhigh with draft 4 and 8. Compare four matched groups at fixed 16K output. |
+| 08e | phase08p02_q8 | Complete A and fresh q8_0 admission | Does q8 improve the matched problems? | ready | — | B v2. Compare 24 broad controls and eight challenges separately. Review free VRAM before f16. |
+| 08f | phase08p03_f16 | Complete B with >4 GiB free and fresh f16 admission | Does full precision improve on q8? | ready | — | C v2. Repeat the same 32 inputs. Advance only after successful hardware qualification. |
+| 08g | phase08p04_attention | Complete C and f16 with Flash Attention off | How does attention affect quality and time? | ready | — | D v2. Match all 32 C calls and check effective settings. |
+| 08h | phase08p04a_overflow | Complete A, q4_0 | Which facts survive history trimming or shifting? | ready | — | O v2. Compare 40K and 60K controls against deliberate overflow at three positions. |
+| 08i | phase08p05_sessions | Complete A, q4_0 | Does a resident worker retain revisions and correct state? | ready | — | E v2. Compare ledger, Python and paired TypeScript sessions. Separate cold restarts. |
 | 09 | phase05p01_holdout | Review 08d–08i and freeze fixtures | Does high at 32K with 12,288 output qualify on unseen repairs? | proposed | — | Require 8/8 primary passes. Pair with 16,384 to check latency and token use. |
 | 10 | phase05p02_session | 09 passes | Can the candidate sustain an editor session across revisions? | proposed | — | Publish observed limits and split rules if confirmed. |
 | 12 | phase07p01_duration | Review 08a and 10, freeze one passing workload | How do short and sustained inference periods affect accuracy, heat, power and throughput? | proposed | — | Compare matched active periods, for example 1, 5, 15 and 30 minutes. Review each tier before extending. Track active time separately from cooling and idle time. |

@@ -141,7 +141,7 @@ def contract(name):
     if name=="A":
         sources.extend((plans.candidate,plans.validation,plans.rescues,plans.cases_for,plans.available))
     if name=="E":
-        sources.extend((plans.ledger,plans.turn_message,plans.task_for_turn))
+        sources.extend((plans.ledger,plans.turn_message,plans.task_for_turn,plans.session_quality))
     if name=="O":
         sources.append(plans.overflow)
     return plans.fingerprint([[inspect.getsource(fn) for fn in sources],plans.plan(name),profile()])
@@ -163,9 +163,9 @@ def summarize(name,rows):
         elif key=="order":
             key += " "+c.position
         elif key in ("overflow","session"):
-            key += " "+c.task.split("_")[0]
-            if key.startswith("session"):
-                key += " warm" if r["warm"] else " cold"
+            key = c.task.split("_")[0]
+            if c.group=="session":
+                key += f" {c.effort}" + (" warm" if r["warm"] else " cold")
         elif key=="primary":
             key += " "+c.task.split("_")[0]
         groups[key].append(r)
@@ -194,6 +194,35 @@ def compare(rows,a,b):
     print(f"{a} to {b} | {len(pairs)} pairs | {gain} gains, {loss} losses | median on common passes {timing}")
 
 
+def compare_profile(prior,rows):
+    """Keep broad and deliberately difficult comparisons separate."""
+    references = {}
+    for r in prior:
+        if r["case"]["group"] in ("primary","size","order","holdout","profile","challenge"):
+            references.setdefault(r["prompt_sha256"],r)
+    matched = []
+    for r in rows:
+        ref = references.get(r["prompt_sha256"])
+        if (ref is None or dict(ref["case"],group=r["case"]["group"])!=r["case"]
+                or ref["metrics"]["prompt_eval_count"]!=r["metrics"]["prompt_eval_count"]):
+            raise ValueError(f"Unmatched profile comparison at {r['label']}")
+        matched.append(dict(ref,case=dict(ref["case"],group="reference")))
+    for group in ("profile","challenge"):
+        compare(matched+rows,"reference",group)
+
+
+def report_sessions(rows):
+    sessions = defaultdict(list)
+    for r in rows:
+        c = r["case"]
+        sessions[c["task"],c["effort"]].append(r)
+    for (task,effort),turns in sessions.items():
+        replayed = any(not r["warm"] for r in turns[1:])
+        misses = [r["case"]["turn"] for r in turns if not r["answer"]]
+        status = "cold restart" if replayed else "continuous"
+        print(f"{task} {effort} | {len(turns)}/{plans.TURNS} turns | {status} | missed {misses}")
+
+
 def report(name,rows,data,verbose=False):
     print(f'\n{name} | {data["status"].upper()} | {len(rows)} verified | {sum(r["answer"] for r in rows)} correct'
           f' | Release {data["release"]} | {data["elapsed"]/60:.1f} min')
@@ -219,10 +248,16 @@ def report(name,rows,data,verbose=False):
             if right:
                 print(f'Matched {tier} | high {sum(x["answer"] for x in left)}/{len(left)} | '
                       f'xhigh {sum(x["answer"] for x in right)}/{len(right)}')
+    if name=="F":
+        for a,b in (("high_draft4","xhigh_draft4"),("high_draft8","xhigh_draft8"),
+                    ("high_draft4","high_draft8"),("xhigh_draft4","xhigh_draft8")):
+            compare(rows,a,b)
+    if name=="E":
+        report_sessions(rows)
     if name=="O":
         for r in rows:
             print(r["case"]["task"],r["quality"]["outcome"],"input",r["metrics"]["prompt_eval_count"],
-                  "shift logged",r["runtime"]["shift_seen"])
+                  "truncation reported",r.get("reported_truncation"),"shift logged",r["runtime"]["shift_seen"])
     if verbose:
         for r in rows:
             m = r["metrics"]

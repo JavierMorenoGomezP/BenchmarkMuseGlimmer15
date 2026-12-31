@@ -13,8 +13,33 @@ from . import cold_cases, first_run as live, phase00p02_live_guards as guard
 from . import phase00p01_inventory as inventory, queue, progress, policy, desktop
 
 
+# Reviewed offline against the watchdog and service journal. Case 128 released,
+# and 129 stopped before dispatch. Preserve the failed terminal record verbatim.
+REVIEWED_A = "3c8480b54db6466a8f0e9ea6402c8586"
+REVIEWED_SEAL = "e214d9b076a5a7b5149af0108f72d287a83386c85df5f342f161ff2bcaa28cad"
+
+
+def resumable(name, data, seal):
+    if data["status"] in ("paused", "budget"):
+        return data["release"] == "verified" and not data["cleanup_error"]
+    return (name == "A" and seal == REVIEWED_SEAL and data["status"] == "failed"
+            and data["release"] == "unverified" and len(data["verified"]) == 128
+            and data["error"] == "RuntimeError: Temperature rebounded before dispatch"
+            and data["cleanup_error"] == "TimeoutError: Deadline reached while sampling")
+
+
+def remaining_seconds(name, data):
+    if data is None:
+        return plans.plan(name)["queue_seconds"]
+    return 14400 if data["status"] == "budget" else data["deadline_seconds"] - data["elapsed"]
+
+
 def read(path):
     return json.loads(path.read_text())
+
+
+def score(name,case,row):
+    return plans.session_quality(case,row) if name=="E" else plans.quality(case,row)
 
 
 def digest(path):
@@ -45,6 +70,8 @@ def history(name):
         seal = digest(path)
         if read(path/"seal.json")!=seal or start["deadline_seconds"]!=deadline:
             raise ValueError(f"Changed evidence or campaign budget at {path}")
+        if seal == REVIEWED_SEAL and path.name != REVIEWED_A:
+            raise ValueError("Reviewed campaign attempt moved")
         if (ordinal!=index or start["parent"]!=parent or start["contract"]!=contract
                 or start["name"]!=name or start["carried"]!=len(rows)
                 or start["inventory"]["blockers"] or start["elapsed"]!=elapsed):
@@ -66,7 +93,7 @@ def history(name):
                     or dispatch["max_requests"]!=1 or dispatch["requested_context"]!=case.ctx
                     or dispatch["prompt_sha256"]!=row["prompt_sha256"]
                     or row["prompt_sha256"]!=plans.fingerprint(plans.messages(case,rows))
-                    or row["quality"]!=plans.quality(case,row) or row["answer"]!=(row["quality"]["outcome"]=="pass")
+                    or row["quality"]!=score(name,case,row) or row["answer"]!=(row["quality"]["outcome"]=="pass")
                     or any(row[k]!=v for k,v in response.items())
                     or data["hashes"][label]!=plans.fingerprint(row)):
                 raise ValueError(f"Inconsistent campaign evidence at {label}")
@@ -77,7 +104,7 @@ def history(name):
                 or data["status"] not in ("completed","paused","failed","budget")
                 or (data["status"]=="completed" and (data["release"]!="verified"
                     or data["error"] or len(rows)!=len(plans.cases_for(name,rows))))
-                or (index+1<len(attempts) and (data["status"] not in ("paused","budget") or data["release"]!="verified"))):
+                or (index+1<len(attempts) and not resumable(name,data,seal))):
             raise ValueError(f"Unverified campaign outcome in {path}")
         elapsed = data["elapsed"]
         if data["status"]=="budget":
@@ -99,14 +126,26 @@ def check_parent(name):
     parent = plans.PARENT[name]
     if not parent:
         return
-    rows,data,_,_ = history(parent)
+    rows,data,seal,_ = history(parent)
     if not data or data["status"]!="completed":
         raise RuntimeError(f"Complete and review {parent} before {name}")
+    if parent=="A" and seal!=plans.SEAL_A:
+        raise RuntimeError(f"Restore the reviewed campaign A chain ending at {plans.COMPLETED_A}")
     if name=="C":
         # Conservative extra space for widening both full and local KV buffers.
         required = policy.ADVANCE_FREE_VRAM_BYTES + desktop.GIB
         if min(r["min_free_vram_bytes"] for r in rows)<=required:
             raise RuntimeError("Insufficient measured q8 headroom for f16")
+    return rows
+
+
+def check_parents(names):
+    # Validate every distinct prerequisite before any part starts.
+    checked = set()
+    for name in names:
+        if plans.PARENT[name] not in checked:
+            check_parent(name)
+            checked.add(plans.PARENT[name])
 
 
 class Attempt(guard.Evidence):
@@ -166,6 +205,7 @@ class Batch:
     def admit(self,names):
         plans.prerequisite(guard.ROOT.parent)
         pending = []
+        self.estimates = {}
         for name in names:
             rows,data,parent,ordinal = history(name)
             if data:
@@ -175,13 +215,13 @@ class Batch:
                     print(f"{name} already completed, skipping.")
                     self.all_correct &= all(r["answer"] for r in rows)
                     continue
-                if data["status"] not in ("paused","budget") or data["release"]!="verified" or data["cleanup_error"]:
+                if not resumable(name,data,parent):
                     raise RuntimeError(f"Review {name} stop and recovery. Automatic hardware retries are disabled.")
-            if plans.PARENT[name] not in pending:
-                check_parent(name)
             pending.append(name)
+            self.estimates[name] = (remaining_seconds(name,data),plans.estimate(name,rows))
         if not pending or (self.resume and not any(any((guard.ROOT.parent/plans.IDS[n]).glob("*")) for n in names)):
             raise ValueError("No matching campaign to resume")
+        check_parents(pending)
         self.pending = pending
         self.prepare(pending[0])
 
@@ -200,10 +240,12 @@ class Batch:
         s.plan.update(live_enabled=True,mode="live")
         # A manual pause retains the original clock. A clean time stop may start
         # a separately invoked four-hour continuation, never an automatic retry.
-        self.limit = s.plan["queue_seconds"]
-        if self.last:
-            self.limit = self.elapsed+14400 if self.last["status"]=="budget" else self.last["deadline_seconds"]
-        s.plan["queue_seconds"] = self.limit-self.elapsed
+        if self.last and (not self.resume or not resumable(name,self.last,self.parent)):
+            raise RuntimeError(f"Campaign {name} has no reviewed continuation")
+        if self.parent == REVIEWED_SEAL:
+            s.plan["reviewed_stop"] = REVIEWED_A
+        s.plan["queue_seconds"] = remaining_seconds(name,self.last)
+        self.limit = self.elapsed + s.plan["queue_seconds"]
         if s.plan["queue_seconds"]<=0:
             raise TimeoutError("Campaign budget exhausted")
         s.store = Attempt(name,self.ordinal)
@@ -234,7 +276,8 @@ class Batch:
         scale = (now-self.start_time+120)/(self.scale_work+120)
         remaining = min(self.s.deadline-now,plans.estimate(self.name,self.rows)*scale)
         for name in self.pending[self.pending.index(self.name)+1:]:
-            remaining += min(14400,plans.estimate(name,[])*scale)
+            budget,estimate = self.estimates[name]
+            remaining += min(budget,estimate*scale)
         eta = progress.finish_time(self.start_date,time.time(),max(0,remaining))
         count = len(plans.cases_for(self.name,self.rows))
         print(f"[{i+1}/{count}] {self.name} {case.label(i)} | ETA {eta}",flush=True)
@@ -326,7 +369,7 @@ class Batch:
             answer.pop("answer")
             record.update(answer)
             record["hardware"] = bool(s.loaded and s.gpu_activity and record["observed_context"]==c.ctx)
-            record["quality"] = plans.quality(c,record)
+            record["quality"] = score(self.name,c,record)
             record["answer"] = record["quality"]["outcome"]=="pass"
             s.store.write(label+"_response",answer)
             if c.keep:
@@ -417,6 +460,38 @@ def run(names,sleep=False,resume=False):
     return 0 if batch.all_correct else 2
 
 
+def resume_preview(names, sleep):
+    pending = []
+    started = False
+    for name in names:
+        rows,data,parent,_ = history(name)
+        if data:
+            started = True
+            if data["status"] == "completed":
+                continue
+            if not resumable(name,data,parent):
+                raise RuntimeError(f"Review {name} stop and recovery before resuming")
+        plan = plans.plan(name,sleep)
+        cases = plans.cases_for(name,rows)
+        count = len(rows)
+        seconds = remaining_seconds(name,data)
+        if seconds <= 0:
+            raise TimeoutError("Campaign budget exhausted")
+        estimate = plans.estimate(name,rows)
+        plan.update(carried=count, correct=sum(r["answer"] for r in rows),
+                    next_case=cases[count].label(count) if count<len(cases) else None,
+                    previous_status=data["status"] if data else None,
+                    reviewed_stop=REVIEWED_A if parent == REVIEWED_SEAL else None,
+                    queue_seconds=seconds, max_requests=plan["max_requests"]-count,
+                    estimated_seconds=estimate, estimated_minutes=[round(estimate/60),int(seconds//60)],
+                    cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=c.estimated,
+                                label=c.label(i)) for i,c in enumerate(cases) if i>=count])
+        pending.append(plan)
+    if not started or not pending:
+        raise ValueError("No matching campaign to resume")
+    return pending
+
+
 def command(args):
     names = args.names
     if args.operation=="review":
@@ -424,23 +499,35 @@ def command(args):
         for name in names:
             rows,data,_,_ = history(name)
             if not data:
-                raise ValueError(f"No {name} evidence yet")
-            evidence.report(name,rows,data,verbose=True)
+                print(f"{name} | Not started")
+                complete = False
+                continue
+            evidence.report(name,rows,data,verbose=not args.brief)
             if name in ("B","C","D"):
-                prior = history(plans.PARENT[name])[0]
-                evidence.compare([dict(r,case=dict(r["case"],group="reference")) for r in prior
-                                  if r["case"]["group"] in ("primary","profile")]+rows,"reference","profile")
+                evidence.compare_profile(check_parent(name),rows)
             complete &= data["status"]=="completed"
         return 0 if complete else 2
     validate_selection(names)
     if args.operation=="preview":
-        print(json.dumps([plans.plan(n,args.sleep) for n in names],indent=2))
+        preview = resume_preview(names,args.sleep) if args.resume else [plans.plan(n,args.sleep) for n in names]
+        if args.brief:
+            for plan in preview:
+                cases = plan["cases"]
+                print(f'{plan["campaign"]} | {plan.get("carried",0)} carried | {len(cases)} scheduled | '
+                      f'next {cases[0]["label"] if cases else "none"} | '
+                      f'~{plan["estimated_minutes"][0]} min | budget {plan["queue_seconds"]/60:.1f} min')
+            print(f'Queue estimate {round(sum(p["estimated_seconds"] for p in preview)/60)} min. '
+                  f'{preview[-1]["shutdown"]}')
+            return 0
+        print(json.dumps(preview,indent=2))
         return 0
     if args.operation=="preflight":
         report = inventory.inventory(wake_gpu=True,expected_kv=plans.PROFILES[names[0]][0])
         try:
             evidence.service(report,names[0])
-        except (ValueError,RuntimeError) as exc:
+            plans.prerequisite(guard.ROOT.parent)
+            check_parents(names)
+        except (ValueError,RuntimeError,OSError) as exc:
             report["blockers"].append(str(exc))
         print(inventory.save(report))
         print(json.dumps(report,indent=2))

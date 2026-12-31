@@ -1,68 +1,72 @@
 # Running the 64K campaigns
 
-Use the [register](experiments.md) to choose the next experiment. Start with **A alone** if you want to use its results to revise later experiments. All campaigns use the same local build, one client lock set, one independent watchdog at a time and the existing desktop, paging, cooling and release rules. Nothing here changes the service, installs software or grants permission to start inference.
+[Campaign A](state.md#08d--completed-64k-baseline) completed. Run F next or select F E O together. These three follow-ups use the current service profile. Version 2 binds the reviewed A evidence and preserves the original A contract. All parts require exclusive locks, an independent watchdog and one request at a time.
 
 | Campaign | Question | Calls | Initial ETA | Maximum per part | Service KV / Flash Attention |
 |---|---|---:|---:|---:|---|
-| A | Which high settings work best and when does xhigh help? | 280 + 0–36 | 10 h 24 min | 18 h | q4_0 / on |
-| E | Does the resident model follow revisions over six turns? | 72 | 2 h 20 min | 4 h | q4_0 / on |
-| O | Which dependencies survive overflow? | 12 | 25 min | 4 h | q4_0 / on |
-| B | Does q8 improve the same 24 tasks? | 24 | 44 min | 4 h | q8_0 / on |
-| C | Does full precision improve on q8? | 24 | 44 min | 4 h | f16 / on |
-| D | What does disabling accelerated attention change? | 24 | 44 min | 4 h | f16 / off |
+| A, completed | Which high settings work best and when does xhigh help? | 284 measured | 5 h 23 min actual | 18 h | q4_0 / on |
+| F | Do effort and draft depth interact on difficult cases? | 32 | 1 h 19 min | 4 h | q4_0 / on |
+| E | Can six-turn ledger and code sessions maintain state? | 96 | 3 h 32 min | 4 h | q4_0 / on |
+| O | Which dependencies survive overflow? | 15 | 32 min | 4 h | q4_0 / on |
+| B | Does q8 improve on q4? | 32 | 1 h | 4 h | q8_0 / on |
+| C | Does f16 improve on q8? | 32 | 1 h | 4 h | f16 / on |
+| D | Does disabling Flash Attention help? | 32 | 1 h | 4 h | f16 / off |
 
-Estimates include expected reasoning and inter-test overhead. They can change substantially. Each campaign has its own wall limit. Selecting A, E and O together allows up to **26 hours** in the initial invocation. An optional 120-second power-off countdown follows the whole queue. Each individually selected follow-up allows four hours. The order of B, C and D matters. E and O can follow A independently.
+Estimates include expected reasoning and inter-test overhead. The F E O queue has 143 calls, an initial estimate of 5 h 23 min and up to 12 hours total across three separately bounded parts. The ETA adapts to actual durations. An optional 120-second power-off countdown follows the whole queue. A time stop ends the invocation even if later parts were selected.
 
 ## Terminal commands
 
-Use a terminal in the active Ubuntu desktop session. Keep the integrated display awake and other inference clients idle. The GNOME wrapper can delay screen locking.
+Use Bash in the active Ubuntu desktop session. Keep the integrated display awake and other inference clients idle. The GNOME wrapper can delay screen locking. Set the array to any ordered subset of F E O, for example `parts=(F)` or `parts=(E O)`. Use O last to keep intentional overflow separate from normal work. Use `--brief` for compact output or omit it to inspect each case.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
-python3 -m glimmerbench campaign preview A
-python3 -m glimmerbench campaign preflight A
+parts=(F E O)
+python3 -m glimmerbench campaign preview "${parts[@]}" --brief
+python3 -m glimmerbench campaign preflight "${parts[@]}"
 ```
 
-Look for an empty `blockers` list. Campaign preflight wakes the GPU to read sensors and checks the requested service profile. Live admission also replays prerequisites and checks the display and idle baseline under lock.
+Look for an empty `blockers` list. Preflight wakes the GPU, reads the service profile and verifies prerequisites. Live admission also checks the display and idle baseline under lock.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run A
-python3 -m glimmerbench campaign review A
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run "${parts[@]}"
+python3 -m glimmerbench campaign review "${parts[@]}" --brief
 ```
 
-Alternatively, select a compatible sequence in a single invocation. Use E before O to leave the deliberate overflow probes until last. This example opts into shutdown.
+For optional power-off use this run command instead.
 
 ```bash
-python3 -m glimmerbench campaign preview A E O --sleep
-python3 -m glimmerbench campaign preflight A E O
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run A E O --sleep
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run "${parts[@]}" --sleep
 ```
 
-If A already completed, select just `E O` for the new batch. Use the same names for preview, preflight and run. Review any saved campaigns together with `python3 -m glimmerbench campaign review A E O`. A run with measured quality misses exits 2, even if it is complete. Review returns 0 for complete verified evidence. Check status and release separately from accuracy.
+A run with measured quality misses exits 2 even if it is complete. Review returns 0 for complete verified evidence. Check status and release separately from accuracy.
 
 ## Interruptions and recovery
 
 Press Ctrl+C once. Wait for bounded cancellation, natural release, a durable terminal record and the status line. With `--sleep`, a started queue also requests normal power-off after failure or pause. Ctrl+C **during the countdown** cancels power-off. Preview, help and refusal before start cannot power off. Without the flag the machine stays on.
 
-Review the stopped campaign. After a clean pause with verified release, run preflight again and repeat the same selection with `--resume`. Append `--sleep` again only if desired.
+Restore the same working directory, PYTHONPATH and array after opening a new terminal. After a clean pause with verified release, preview the continuation and preflight again. Append `--sleep` again only if desired.
 
 ```bash
-python3 -m glimmerbench campaign review A
-python3 -m glimmerbench campaign preflight A
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run A --resume
-# For an interrupted combined invocation, use this instead
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run A E O --resume
+python3 -m glimmerbench campaign review "${parts[@]}" --brief
+python3 -m glimmerbench campaign preview "${parts[@]}" --resume --brief
+python3 -m glimmerbench campaign preflight "${parts[@]}"
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run "${parts[@]}" --resume
 ```
 
 Resume skips completed campaigns and replays every verified case from immutable attempts, including valid wrong answers. The interrupted case runs again. For E the first resumed turn is a fresh load with saved conversation history. It is labelled cold. A pause preserves the part's remaining time, excluding the gap. A **budget** stop means the next full call and recovery could not fit. Only a separate explicit resume starts an additional four-hour part. There is no automatic continuation after the deadline. A hardware fault, damaged history, unverified cleanup or missing terminal record requires review and blocks resume. Never delete evidence to bypass this check.
 
+The [reviewed stop before case 129](state.md#08d--reviewed-stop-before-case-129) is the only failed attempt eligible for explicit continuation. Both the attempt ID and the digest of the complete original evidence must match. The new attempt links to that seal and requires full admission. The historical unverified release stays visible.
+
+If any sensor returns to 66 °C or above just before dispatch, the campaign keeps the request unsent and waits for another safe three-second check within the original cooling window. The 20-second hot hold, warning and 120-second deadline do not restart. A cold case cancelled before dispatch requires three seconds of stable monitored idle. An unexpected worker or model blocks cleanup verification.
+
 ## When to review
 
-1. **After A**, inspect paired gains, losses and time by difficulty. Compare the chosen settings on the twelve fresh validation tasks. A strong result only on tuning prompts is insufficient. Separate length stops from wrong edits and bad predictions. Review 40K–47K accuracy before making large project snapshots the default. E and O use the original q4 baseline unless deliberately revised in a new version.
-2. **After E**, look for stale state, failed reversions and degraded later turns. Check O separately for lost dependencies. A shift request alone does not establish that shifting occurred. Keep both overflow options off for normal work until recovery is demonstrated.
-3. **After B**, compare exact matched results, paired times and minimum VRAM against A. C requires strictly more than 4 GiB measured free across B. This adds 1 GiB of transition headroom to the ordinary 3 GiB gate. A pass permits testing f16 and does not guarantee fit.
-4. **After C**, decide whether the quality or performance justifies spending time on the attention comparison. D uses f16 so a quantized V cache cannot force acceleration on. Review D against C.
+1. **After F**, inspect gains and losses at each fixed draft depth and each fixed effort. Check whether the formerly exhausted calls finish at xhigh. Keep high and draft 4 unless a change repeats the improvement without regressions. Confirm any proposed default on unseen code.
+2. **After E**, inspect missed turns and cold restarts. Look for stale rules after module switches, incorrect reversion or TypeScript event ordering. Compare effort by whole session because later prompts include different replies.
+3. **After O**, compare marker recovery by location with the 40K and 60K controls. A shift request alone cannot establish that shifting occurred. Keep both overflow options off for normal work until recovery is demonstrated.
+4. **After B**, compare exact matched results, paired times and minimum VRAM against A. C requires strictly more than 4 GiB measured free across B. This adds 1 GiB of transition headroom to the ordinary 3 GiB gate. A pass permits testing f16 and does not guarantee fit.
+5. **After C**, decide whether the quality or performance justifies spending time on the attention comparison. D uses f16 so a quantized V cache cannot force acceleration on. Review D against C.
 
 B, C and D each need a separate owner-managed Ollama configuration and fresh preflight. Use `OLLAMA_KV_CACHE_TYPE` and `OLLAMA_FLASH_ATTENTION` for the corresponding service profile. Explicitly enable Flash Attention for C and disable it for D. Auto is acceptable for an on profile only if runtime evidence confirms it. Shell variables set only on the benchmark process cannot reconfigure an existing system service. The harness never restarts it. Restore the original profile before running A, E, O or older tests. Use the following sequence separately for each profile, replacing B with C or D as appropriate.
 
@@ -92,6 +96,12 @@ Pick one fixed setting from the matched baseline, runner, sampling and fixed bud
 
 After validation, allow up to 36 deduplicated rescues of primary, paired, size, order and validation cases. Length exhaustion goes to 98,304 at the same effort with dynamic output. A wrong edit, prediction or answer at high goes to xhigh if a comparable attempt is missing. Request 24K output at 64K when it fits, otherwise dynamic at 96K. A new 64K xhigh exhaustion or a wrong 96K high result can escalate once to 96K xhigh. The dynamic cap is context minus floor(1.01 × target input) minus 512. Skip malformed responses and intentional tuning failures. Each rescue links to its source. Estimate 16 extra calls at 225 seconds initially using the 3/36 misses in 08c and allowing for harder tasks. Recompute from observed outcomes and case-weighted elapsed time.
 
-**B, C and D** repeat 24 identical high-effort primary prompts. Verify target KV precision, attention, resident size, batch, microbatch, prompt counts, draft configuration and release. Require complete prior measurements before the next service tier. Compare correctness before latency. **O** isolates three marker positions. Each has a 60K control, a 72K history with truncation requested and two near-full inputs with shifting off/on. Only these intentional probes relax the normal sizing rule. Preserve stream, journal and fault stops even if the runtime refuses a probe. **E** has six ledger and six Python editor sessions at 8K or 32K starting input. Each has six turns with real prior assistant messages, three-minute residency between turns and 5 s expiry at the end. Verify the same worker across each uninterrupted session, then verify release.
+**F** fixes the context at 65,536, generation cap at 16,384, batch at 512, temperature at zero and seed at 7900. It crosses high and xhigh with draft 4 and 8, rotating the order across eight cold prompts. A cases 093 and 094 tested TypeScript, 109 and 110 exhausted on Python, and 128 exhausted on scheduling. The controls are 111 and 127 and the baseline counterpart 268 of the draft-8 regression. Case 117 duplicated 093. Report effort differences within each draft depth and depth differences within each effort. This deliberately difficult subset measures repeatability and cannot estimate overall accuracy.
+
+**B, C and D** each repeat 24 high-effort primary prompts plus the eight F prompts at high and draft 4. A scored 24/24 and 3/8 respectively. Keep the groups separate. Offline comparison requires equal controls, rendered prompt hashes and measured prompt counts against the predecessor. Verify target KV precision, attention, resident size, batch, microbatch, prompt counts, draft configuration and release. Require complete prior measurements before the next service tier. Compare correctness before latency.
+
+**O** isolates three marker positions. Each has 40K and 60K controls, a 72K history with truncation requested and two near-full inputs with shifting off/on. Use the same 3,072-token allowance for the 150-integer sequence and reasoning. Only the deliberate probes relax normal sizing. The report distinguishes truncation and logged shifts from answer correctness. Preserve stream, journal and fault stops even if the runtime refuses a probe.
+
+**E** has four ledger sessions and four Python editor sessions at 8K or 32K starting input. Four TypeScript editor sessions at 16K or 32K each run at both high and xhigh, with counterbalanced order. Every session has six turns with real prior assistant messages, three-minute residency between turns and 5 s expiry at the end. Verify the same worker across each uninterrupted session, then verify release. Score each ledger state exactly and each edit with the corresponding language interpreter and trace oracle. A cold restart restores history and is identified in the session summary.
 
 Starts, dispatches, bounded submissions, outcomes, runtime controls, samples and terminal seals live under the campaign ID in ignored `.local/runs/`. A failed run cannot overwrite them. Keep model reasoning text out of evidence. New material settings or scoring changes need a new version.

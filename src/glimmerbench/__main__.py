@@ -38,10 +38,11 @@ def main(args=None):
     for operation in ("preview", "preflight", "run", "review"):
         parser = operations.add_parser(operation, allow_abbrev=False)
         parser.add_argument("names", nargs="+", choices=list(campaigns.IDS))
+        if operation in ("preview","review"):
+            parser.add_argument("--brief", action="store_true", help="omit per-request records")
         if operation in ("preview","run"):
             parser.add_argument("--sleep", action="store_true", help="one power-off countdown after the entire queue")
-        if operation=="run":
-            parser.add_argument("--resume", action="store_true", help="continue a clean, explicitly paused campaign")
+            parser.add_argument("--resume", action="store_true", help="continue from verified campaign evidence after review")
     args = cli.parse_args(args)
     if args.action=="campaign":
         try:

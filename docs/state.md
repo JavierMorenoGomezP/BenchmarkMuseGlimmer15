@@ -1,10 +1,36 @@
-# Session handoff · 2026-12-30
+# Session handoff · 2026-12-31
 
-**Next action** — Preview [campaign A](campaigns.md) and run it after a clean campaign preflight. Review the matched high and xhigh results and the fresh validation set before adapting any later tasks. E and O are independent of service changes and can be queued with A. Run B, C and D separately under the reviewed service profiles.
+**Next action** — Run [F](campaigns.md#terminal-commands) under the current q4_0 service profile. For an unattended batch choose F E O. Review the TypeScript traces, length stops and draft-depth comparisons before changing defaults. B, C and D require separate service profiles.
 
-## 08d–08i · 64K campaigns ready offline
+## 08d · Completed 64K baseline
 
-Campaign A has 280 scheduled calls plus at most 36 conditional quality rescues. Its initial ETA is 10 h 24 min with an 18 h limit. Every follow-up and explicit time continuation has a four-hour limit. The benchmark includes paired effort, programming, reasoning, document, input size, sampling, output allowance, draft, batch, KV, attention, overflow and conversation tests. All are synthetic. Scoring uses restricted expression checks and exact predictions. Live results are pending.
+Owner continuation `9ae30c62eb4e43adb6c9a4cbd553a544` carried 128 verified calls from `3c8480b54db6466a8f0e9ea6402c8586` and added 156. Both seals, the chain, prompt hashes, runtime controls and answers passed offline replay. Total elapsed time was 5 h 23 min 19 s excluding the pause. All 284 calls verified hardware and release. There were 272/280 correct scheduled answers and 1/4 successful rescues. The 273/284 total mixes repeated prompts, tuning and deliberately difficult cases.
+
+| Comparison | Result | Decision |
+|---|---|---|
+| Primary high | 70/72. Python, Java, SQL, logic and documents each 12/12. TypeScript 10/12. | Keep 64K high as a candidate for bounded edits and tracing. |
+| Matched high / xhigh | 35/36 vs 36/36. Xhigh gained one demanding TypeScript answer and took a median 4.8 s longer on common passes. | Check xhigh selectively on hard cases. |
+| Input size and placement | 9/12 and 11/12. Python hit the cap at 2K and 8K. A 40K scheduling problem hit it in the middle and passed at both ends. | More background did not consistently hurt. These single observations cannot establish an ideal input size. |
+| Temperature and cap | 24/24 at each of 0.2 and 1.0 across three seeds. All eight tuning tasks also passed at zero. Fixed 8K, 12K, 24K and dynamic each passed 8/8. | Retain temperature zero, seed 7900 and 16,384 total generation. All eight baseline controls used fewer than 6,500 tokens. |
+| Draft and batch | Draft 8 won tuning at 8/8 and 27.4 s median. Batch 1024 reached 8/8 and 27.5 s with less headroom. Draft off scored 7/8 at 60.0 s. | Validate changes before deployment. |
+| Fresh validation | High draft 4 scored 12/12 at 42.5 s median. High draft 8 scored 11/12 at 53.1 s. Xhigh draft 8 scored 12/12 at 41.4 s. | Keep draft 4 and batch 512. Test the interaction in F. |
+| Rescues | Xhigh at 64K with a 24K cap fixed one TypeScript prediction. Three high attempts at 96K exhausted 95,724, 89,519 and 56,423 tokens in 36 min 03 s combined. | Changing effort and allowance together leaves the cause open. Isolate effort and keep the cap fixed in F. |
+
+All four wrong predictions passed the scalar repair checks and the three initial rows but missed TypeScript microtask ordering. Two came from the same prompt. There was also one invalid-format answer and six length stops. The tasks score restricted expressions and predictions. Whole-application programming remains untested.
+
+The two attempts recorded 19,332 samples. Minimum free dedicated VRAM was 4.496 GiB and available RAM stayed above 26.42 GiB. Maximum GPU junction, edge and memory were 89, 64 and 84 °C. Peak sampled power was 424 W with a configured 272 W cap. Host and service paging deltas were zero. Effective q4_0 and Flash Attention on were verified.
+
+## 08d · Reviewed stop before case 129
+
+Attempt `3c8480b54db6466a8f0e9ea6402c8586` ran for 2 h 19 min 30 s. All 128 dispatched calls verified hardware and release, with 122 correct answers, at least 5.02 GiB free VRAM and zero observed paging. On 36 paired problems high scored 35 and xhigh 36. Xhigh took a median 4.8 s longer on common passes. This was the partial result before continuation.
+
+After case 128, dedicated memory cooled to 64 °C and briefly returned to 66 °C before case 129. The old runner stopped and waited for evidence of a load that never happened. The terminal record remains failed with unverified release. There was no dispatch for 129, no corresponding chat in the service journal and no worker, resident model or peer through the final idle samples. Review of the prior and current boots found only the known integrated-display startup event in each kernel fault scan.
+
+The offline resume preview carried the sealed prefix and started at `129_order_logic_demanding_1_high`. There were 152 scheduled cases and up to 36 conditional rescues. The initial remaining estimate was 5 h 51 min with 15 h 40 min of original budget left. All normal admission checks still apply.
+
+## 08d–08i · Initial campaign design
+
+Campaign A has 280 scheduled calls plus at most 36 conditional quality rescues. Its initial ETA is 10 h 24 min with an 18 h limit. Every follow-up and explicit time continuation has a four-hour limit. The benchmark includes paired effort, programming, reasoning, document, input size, sampling, output allowance, draft, batch, KV, attention, overflow and conversation tests. All are synthetic. Scoring uses restricted expression checks and exact predictions.
 
 Offline verification covered combined queues, warm and cold interruption, immutable history, explicit continuation, time accounting, hardware refusal, simulated service profiles and mocked power-off. The 106 distinct scheduled A inputs were estimated within 0.15% using the installed vocabulary. Verify the actual prompt counts during the owner run. No live service or hardware controls were changed.
 
@@ -383,16 +409,16 @@ See [campaign operations](campaigns.md#terminal-commands) for all commands, incl
 cd ~/Projects/BenchmarkMuseGlimmer15
 export PYTHONPATH="$PWD/src"
 python3 -m unittest discover -s tests
-python3 -m glimmerbench review phase04p03_code_windows
-python3 -m glimmerbench campaign preview A
-python3 -m glimmerbench campaign preflight A
+python3 -m glimmerbench campaign review A --brief
+python3 -m glimmerbench campaign preview F E O --brief
+python3 -m glimmerbench campaign preflight F E O
 ```
 
 Check for an empty blockers list. Follow the [display review procedure](protocol.md#reviewing-a-display-startup-event) only after inspecting the current boot. Keep other clients idle and the iGPU display enabled. The wrapper can delay screen locking.
 
 ```bash
-gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run A
-python3 -m glimmerbench campaign review A
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run F E O
+python3 -m glimmerbench campaign review F E O --brief
 ```
 
 ## Earlier cold attempts

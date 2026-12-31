@@ -24,8 +24,17 @@ def result(case,outcome="pass"):
 
 
 class Plan(unittest.TestCase):
+    def test_only_reviewed_failed_attempt_can_continue(self):
+        data = dict(status="failed",release="unverified",verified=["case"]*128,
+                    error="RuntimeError: Temperature rebounded before dispatch",
+                    cleanup_error="TimeoutError: Deadline reached while sampling")
+        self.assertTrue(runner.resumable("A",data,runner.REVIEWED_SEAL))
+        self.assertFalse(runner.resumable("A",data,"unreviewed"))
+        self.assertFalse(runner.resumable("E",data,runner.REVIEWED_SEAL))
+        self.assertFalse(runner.resumable("A",dict(data,error="Paging changed"),runner.REVIEWED_SEAL))
+
     def test_preview_offline(self):
-        for names,count in [(["A","E","O"],[280,72,12]),(["B"],[24]),(["C"],[24]),(["D"],[24])]:
+        for names,count in [(["A"],[280]),(["F","E","O"],[32,96,15]),(["B"],[32]),(["C"],[32]),(["D"],[32])]:
             out = io.StringIO()
             with patch("socket.socket",side_effect=AssertionError),patch("subprocess.run",side_effect=AssertionError), \
                     patch.object(plans,"prerequisite",side_effect=AssertionError),redirect_stdout(out):
@@ -35,6 +44,9 @@ class Plan(unittest.TestCase):
             for name,d in zip(names,data):
                 self.assertEqual(d["queue_seconds"],64800 if name=="A" else 14400)
                 self.assertFalse(d["live_enabled"])
+                if name!="A":
+                    self.assertEqual(d["configuration"],"campaign-v2")
+                    self.assertEqual(d["baseline_seal"],plans.SEAL_A)
                 self.assertIn("120 seconds",d["shutdown"])
                 self.assertEqual(d["limits"]["step_minimum_free_vram_bytes_exclusive"],3*1024**3)
         for names in (["A","B"],["E","A"],["B","C"],["A","A"],[]):
@@ -76,6 +88,67 @@ class Plan(unittest.TestCase):
         paired = result(replace(c,group="paired",effort="xhigh"))
         self.assertFalse(plans.rescues([wrong,paired,result(c,"invalid_format")]))
         self.assertEqual(len(plans.rescues([result(x,"length") for x in plans.primary()])),36)
+
+    def test_followups_match_A_without_duplicate_prompts(self):
+        baseline = plans.schedule("A")
+        controls = plans.schedule("B")
+        seen = set()
+        prior,rows = [],[]
+        for case in controls:
+            ref = next(c for c in baseline if c.group in ("primary","size","order","holdout")
+                       and replace(c,group=case.group)==case)
+            prompt = plans.fingerprint(plans.messages(case,[]))
+            self.assertNotIn(prompt,seen)
+            seen.add(prompt)
+            for dest,c in ((prior,ref),(rows,case)):
+                dest.append(dict(result(c),prompt_sha256=prompt,metrics=dict(prompt_eval_count=c.target)))
+        self.assertEqual(len(seen),32)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            evidence.compare_profile(prior,rows)
+        self.assertIn("24 pairs",out.getvalue())
+        self.assertIn("8 pairs",out.getvalue())
+        rows[-1]["metrics"]["prompt_eval_count"]+=1
+        with self.assertRaisesRegex(ValueError,"Unmatched profile"):
+            evidence.compare_profile(prior,rows)
+        matrix = plans.schedule("F")
+        for i,control in enumerate(controls[24:]):
+            four = matrix[i*4:i*4+4]
+            self.assertEqual({(c.effort,c.draft) for c in four},
+                             {("high",4),("xhigh",4),("high",8),("xhigh",8)})
+            for c in four:
+                self.assertEqual(replace(c,group="challenge",draft=4,effort="high"),control)
+                self.assertEqual(c.request([])["messages"],control.request([])["messages"])
+
+    def test_typescript_history_and_language_specific_scoring(self):
+        cases = [c for c in plans.schedule("E") if c.task=="typescript_0"]
+        self.assertEqual([(c.turn,c.effort) for c in cases],[(i,e) for e in ("high","xhigh") for i in range(1,7)])
+        first = cases[0]
+        t = plans.task_for_turn(first)
+        answer = json.dumps(dict(edit="sent>ack ? sent-ack : 0",predictions=t.expected))
+        record = dict(case=asdict(first),metrics=dict(done_reason="stop",eval_count=50),
+                      submission=answer,tool_calls=False)
+        self.assertEqual(runner.score("E",first,record)["outcome"],"pass")
+        self.assertEqual(runner.score("E",first,dict(record,tool_calls=True))["outcome"],"tool_call")
+        self.assertEqual(runner.score("E",first,dict(record,metrics=dict(done_reason="length")))["outcome"],"length")
+        self.assertIn("typescript",plans.turn_message(first))
+        self.assertEqual(cases[1].request([record])["messages"][1]["content"],answer)
+        self.assertEqual(first.request([])["messages"],cases[6].request([record])["messages"])
+        self.assertIn("queueMicrotask",plans.turn_message(cases[2]))
+
+    def test_overflow_controls_and_marker_positions(self):
+        for position in ("first","middle","last"):
+            cases = [c for c in plans.schedule("O") if c.task.endswith(position)]
+            self.assertEqual([c.target for c in cases],[40960,61440,73728,65200,65200])
+            self.assertTrue(all(c.target+c.cap+512<=c.ctx for c in cases[:2]))
+            self.assertTrue(cases[2].truncate)
+            self.assertEqual(cases[3].request([])["messages"],cases[4].request([])["messages"])
+            self.assertFalse(cases[3].shift)
+            self.assertTrue(cases[4].shift)
+            for c in cases:
+                notes = [m["content"] for m in plans.messages(c,[]) if m["role"]=="user"]
+                self.assertEqual([i for i,n in enumerate(notes) if "317" in n.split("\n")[0]],
+                                 [("first","middle","last").index(position)])
 
     def test_language_semantics(self):
         expressions = dict(python="due-now if due>now else 0",
@@ -223,12 +296,72 @@ class Campaign(LookupFixture):
         self.assertEqual(self.summary()["release"],"verified")
         self.assertEqual(self.summary()["status"],"paused")
         self.assertEqual(main(["campaign","review","A"]),2)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["campaign","preview","A","--resume","--sleep"]),0)
+        plan = json.loads(out.getvalue())[0]
+        self.assertEqual(plan["next_case"],cases[1].label(1))
+        self.assertEqual((plan["carried"],plan["correct"],len(plan["cases"])),(1,1,1))
+        self.assertEqual(plan["queue_seconds"],64800-self.summary()["elapsed"])
+        self.assertFalse(plan["live_enabled"])
+        self.assertEqual(len(self.sent),2)
         self.assertEqual(main(["campaign","run","A","--resume"]),0)
         self.assertEqual(self.sent_cases,cases+[cases[1]])
         self.assertEqual(main(["campaign","review","A"]),0)
         self.assertEqual(main(["campaign","run","A","--resume","--sleep"]),2)
         self.shutdown.assert_called_once_with()
         self.assertEqual(len(self.sent),3)
+
+    def test_rebound_reuses_cooling_ticks_before_one_dispatch(self):
+        cases = self.short()
+        self.correct = True
+        def rebound(obs):
+            if len(self.sent)==1:
+                delta = self.now-self.sent[0]
+                obs["host"]["dedicated"]["mem"] = 66 if delta in (12,14) else 64
+        self.alter = rebound
+        self.assertEqual(main(["campaign","run","A"]),0)
+        self.assertEqual(self.sent_cases,cases)
+        self.assertEqual(self.sent[1]-self.sent[0],17)
+        self.assertEqual(self.s.case_results[1]["rebound_monotonic"],self.sent[0]+12)
+        self.assertEqual(main(["campaign","review","A"]),0)
+
+    def test_persistent_rebound_preserves_deadline_and_checks_idle_without_load(self):
+        self.short()
+        def hot(obs):
+            if self.sent and self.now>=self.sent[0]+12:
+                obs["host"]["dedicated"]["mem"] = 66
+        self.alter = hot
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["campaign","run","A"]),2)
+        self.assertEqual(out.getvalue().count("Cooling "),1)
+        self.assertEqual(len(self.sent),1)
+        self.assertEqual(self.now-self.sent[0],8+120+4)
+        data = self.summary()
+        self.assertIn("cooling gate failed",data["error"])
+        self.assertEqual((data["status"],data["release"],data["cleanup_error"]),("failed","verified",None))
+        self.assertEqual(len(list(self.s.store.path.glob("*_dispatch.json"))),1)
+        self.assertEqual(main(["campaign","preview","A","--resume"]),2)
+        self.assertEqual(main(["campaign","run","A","--resume"]),2)
+
+    def test_rebound_still_monitors_paging_and_unexpected_worker_during_cleanup(self):
+        self.short()
+        def changed(obs):
+            if self.sent:
+                delta = self.now-self.sent[0]
+                if delta==12:
+                    obs["host"]["dedicated"]["mem"] = 66
+                if delta==13:
+                    obs["host"]["swap_pages"]["pswpout"] += 1
+                if delta==14:
+                    obs["worker_count"] = 1
+        self.alter = changed
+        self.assertEqual(main(["campaign","run","A"]),2)
+        self.assertEqual(len(self.sent),1)
+        self.assertIn("Paging changed",self.summary()["error"])
+        self.assertEqual(self.summary()["release"],"unverified")
+        self.assertIn("Unexpected activity",self.summary()["cleanup_error"])
 
     def test_ctrl_c_during_stream_and_changed_evidence(self):
         self.short()
@@ -249,7 +382,7 @@ class Campaign(LookupFixture):
         self.assertEqual(main(["campaign","run","E"]),130)
         self.assertEqual(self.summary()["release"],"verified")
         self.assertEqual(main(["campaign","run","E","--resume"]),2)
-        self.assertEqual(len(self.sent),73)
+        self.assertEqual(len(self.sent),97)
         self.assertEqual(self.bodies[3],self.bodies[4])
         rows,data,_,_ = runner.history("E")
         self.assertFalse(rows[3]["warm"])
@@ -259,20 +392,41 @@ class Campaign(LookupFixture):
     def test_combined_shutdown(self):
         self.enterContext(patch.object(runner,"check_parent"))
         self.assertEqual(main(["campaign","run","E","O","--sleep"]),2)
-        self.assertEqual(len(self.sent),84)
+        self.assertEqual(len(self.sent),111)
         self.assertEqual(main(["campaign","review","E","O"]),0)
         self.shutdown.assert_called_once_with()
 
+    def test_pause_between_followups_and_resume_with_one_countdown(self):
+        self.enterContext(patch.object(runner,"check_parent"))
+        self.interrupt_at = 34
+        self.assertEqual(main(["campaign","run","F","E","O"]),130)
+        self.shutdown.assert_not_called()
+        self.assertEqual(runner.history("F")[1]["status"],"completed")
+        self.assertEqual(runner.history("E")[1]["status"],"paused")
+        self.assertIsNone(runner.history("O")[1])
+        self.assertEqual([p["campaign"] for p in runner.resume_preview(["F","E","O"],False)],["E","O"])
+        self.assertEqual(main(["campaign","run","F","E","O","--resume","--sleep"]),2)
+        self.shutdown.assert_called_once_with()
+        self.assertEqual(len(self.sent),144)
+        self.assertEqual(self.bodies[33],self.bodies[34])
+        self.assertEqual(main(["campaign","review","F","E","O","--brief"]),0)
+
+    def test_wrong_A_seal_blocks_all_followups(self):
+        with patch.object(runner,"history",return_value=([],dict(status="completed"),"changed",2)):
+            for name in "FEOB":
+                with self.assertRaisesRegex(RuntimeError,"reviewed campaign A"):
+                    runner.check_parent(name)
+
     def test_paging_stop_blocks_resume_and_next(self):
-        self.short()
+        self.enterContext(patch.object(runner,"check_parent"))
         def page(obs):
             if self.sent:
                 obs["host"]["swap_pages"]["pswpout"] += 1
         self.alter = page
-        self.assertEqual(main(["campaign","run","A","E","--sleep"]),2)
+        self.assertEqual(main(["campaign","run","F","E","--sleep"]),2)
         self.shutdown.assert_called_once_with()
         self.assertEqual(len(self.sent),1)
-        self.assertEqual(main(["campaign","run","A","E","--resume"]),2)
+        self.assertEqual(main(["campaign","run","F","E","--resume"]),2)
         self.assertEqual(len(self.sent),1)
 
     def test_refusal(self):
@@ -322,6 +476,7 @@ class Campaign(LookupFixture):
         self.short()
         self.correct = True
         self.assertEqual(main(["campaign","run","A"]),0)
+        self.enterContext(patch.object(plans,"SEAL_A",runner.history("A")[2]))
         self.correct = False
         for n in ("B","C","D"):
             kv,attention = plans.PROFILES[n]

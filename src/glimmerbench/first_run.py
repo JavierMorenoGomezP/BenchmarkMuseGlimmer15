@@ -145,6 +145,7 @@ class Supervisor:
         self.million_gate = None
         self.prior_cases = []
         self.finish_temperature = 0
+        self.cooling = None
         self.long_expiry = False
         self.channel = None
         self.expected_context = 4096
@@ -468,8 +469,20 @@ class Supervisor:
             reuse.require_resident(obs, self.resident_worker)
         if issues or (not warm and not guard.recovered(obs, self.base)):
             raise RuntimeError("Idle baseline changed before dispatch")
-        if self.case_results and max(policy.temperatures(obs["host"]).values()) >= 66:
-            raise RuntimeError("Temperature rebounded before dispatch")
+        if (self.case_results or self.cooling is not None) and max(policy.temperatures(obs["host"]).values()) >= 66:
+            if self.cooling is None:
+                raise RuntimeError("Temperature rebounded before dispatch")
+            # The child has only bound a local port. Keep it waiting for "start"
+            # while the original cooling schedule advances to another safe tick.
+            self.active_case["rebound_monotonic"] = self.last_sample
+            next(self.cooling)
+            if warm:
+                reuse.require_resident(self.latest, self.resident_worker)
+            if paging.display_outputs() != self.plan["enabled_outputs"]:
+                raise RuntimeError("Display changed during pre-dispatch cooling")
+            if time.monotonic() >= end:
+                raise TimeoutError("Dispatch deadline during cooling")
+        self.cooling = None
         dispatch = {"max_requests": 1, "monotonic": time.monotonic()}
         if self.plan["id"] in cold_cases.MEASURED_SERIES:
             dispatch.update(label=label, prompt_sha256=self.active_case["prompt_sha256"],
@@ -513,6 +526,12 @@ class Supervisor:
                 raise RuntimeError("Request worker exited")
 
     def cool_between_cases(self, *, resident):
+        checks = self.cooling_checks(resident)
+        self.cooling = checks if self.plan.get("campaign") else None
+        next(checks)
+
+    def cooling_checks(self, resident):
+        """Yield at safe ticks, retaining the original deadline, hold and warning."""
         started = time.monotonic()
         reserve = self.plan["long_release_seconds" if resident else "release_seconds"] + 5
         hottest = max(self.finish_temperature, *policy.temperatures(self.latest["host"]).values())
@@ -544,7 +563,9 @@ class Supervisor:
                     print(f"\033[38;5;208mCooling {elapsed:.0f}s | {', '.join(hot)}\033[0m", flush=True)
                     warned = True
             if decision == "continue" and not issues:
-                return
+                yield
+                if time.monotonic() >= started + hold + 120:
+                    raise RuntimeError("Inter-test cooling gate deadline exceeded")
             if decision == "stop":
                 break
         raise RuntimeError(f"Inter-test cooling gate failed after {hold + 120}s: {readings}")
@@ -566,6 +587,9 @@ class Supervisor:
 
     def verify_release(self):
         self.stop_request()
+        # A cold campaign worker can be cancelled before it ever connects.
+        # Require stable idle from the watchdog without waiting for a phantom load.
+        undispatched = self.plan.get("campaign") and not self.dispatched and not self.loaded
         window = self.plan["long_release_seconds" if self.long_expiry else "release_seconds"]
         end = min(self.deadline, time.monotonic() + window)
         empty_since = None
@@ -573,6 +597,8 @@ class Supervisor:
         while time.monotonic() < end:
             obs = self.snapshot(end)
             issues = self.evaluate(obs)
+            if undispatched and (obs["resident"] or obs["worker_count"] or obs["peers"]):
+                raise RuntimeError("Unexpected activity after cancelled dispatch")
             if pending_exit and not obs["resident"] and obs["worker_count"]:
                 raise RuntimeError("New worker persisted or returned during release")
             # Host memory, /api/ps and process identity are sampled sequentially.
@@ -595,7 +621,7 @@ class Supervisor:
                 self.track_resident(obs, releasing=True)
             else:
                 self.observe_load(obs)
-            if (not issues and (self.loaded or self.plan["id"] in paging.IDLE_PARTS
+            if (not issues and (self.loaded or undispatched or self.plan["id"] in paging.IDLE_PARTS
                                or (self.plan.get("campaign") and self.release_interrupted))
                     and guard.recovered(obs, self.base)):
                 if empty_since is None:

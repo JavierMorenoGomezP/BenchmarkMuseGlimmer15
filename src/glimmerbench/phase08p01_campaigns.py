@@ -11,12 +11,14 @@ from . import phase04p03_code_windows as previous
 
 PREVIOUS = "373ed9ef699443449bacf91abecb314b"
 DIGEST = "c2157b805e277e3945158356ad23b451ab8e17aa4055e6f049bb9744b70f3378"
-IDS = dict(A="phase08p01_baseline", B="phase08p02_q8", C="phase08p03_f16",
+COMPLETED_A = "9ae30c62eb4e43adb6c9a4cbd553a544"
+SEAL_A = "3b3cf0c6815549a49141725bd229b4886edd6cec75e6a7b5a6cb44571b496134"
+IDS = dict(A="phase08p01_baseline", F="phase08p01a_confirmation", B="phase08p02_q8", C="phase08p03_f16",
            D="phase08p04_attention", O="phase08p04a_overflow", E="phase08p05_sessions")
-PARENT = dict(A=None,B="A",C="B",D="C",O="A",E="A")
-# Matched service comparisons use the exact same 24 prompts under each profile.
+PARENT = dict(A=None,F="A",B="A",C="B",D="C",O="A",E="A")
+# All service profiles keep the broad controls and the same challenge stratum.
 PROFILES = dict(A=("q4_0",True), B=("q8_0",True), C=("f16",True), D=("f16",False),
-                O=("q4_0",True), E=("q4_0",True))
+                O=("q4_0",True), E=("q4_0",True), F=("q4_0",True))
 MAX_RESCUES = 36
 K = 1024
 BASE = 64*K
@@ -24,7 +26,7 @@ DEFAULT = 16*K
 RESERVE = 512
 SIZES = (2, 8, 16, 32, 40, 47)
 LONG = 3*60
-SESSIONS = 6
+SESSIONS = 4
 TURNS = 6
 
 
@@ -117,6 +119,23 @@ def profile_controls():
     return [c for c in primary() if c.task.endswith(("_0","_3")) and "simple" not in c.task]
 
 
+def challenges():
+    # Five distinct baseline misses (093 and 117 are identical), the task that
+    # regressed at draft 8, and two successes on the same Python/logic fixtures.
+    baseline = main_cases()
+    baseline.extend(validation([]))
+    cases = [baseline[i-1] for i in (93,94,109,110,128,111,127)]
+    cases.append(next(c for c in baseline if c.group=="holdout" and c.task=="typescript_demanding_5"))
+    return [replace(c,group="challenge") for c in cases]
+
+
+def confirmation():
+    settings = [("high",4),("xhigh",4),("high",8),("xhigh",8)]
+    for i,c in enumerate(challenges()):
+        for effort,draft in settings[i%4:]+settings[:i%4]:
+            yield replace(c,group=f"{effort}_draft{draft}",effort=effort,draft=draft)
+
+
 def tuning():
     controls = anchors()
     # Group ordering rotates without altering task content.
@@ -180,19 +199,33 @@ def validation(rows):
                 yield trio[(i+j+k)%3]
 
 
+def sessions():
+    for kind in ("ledger","editor","typescript"):
+        for i in range(SESSIONS):
+            target = (8 if i%2==0 else 32)*K
+            efforts = ("high",)
+            if kind=="typescript":
+                target = (16 if i%2 else 32)*K
+                efforts = ("high","xhigh") if i in (0,3) else ("xhigh","high")
+            for effort in efforts:
+                for turn in range(1,TURNS+1):
+                    yield Case("session",f"{kind}_{i}",target,effort=effort,turn=turn)
+
+
 def schedule(name,rows=()):
     if name=="A":
         cases = main_cases()
         return cases + list(validation(rows[:len(cases)]))
+    if name=="F":
+        return list(confirmation())
     if name in ("B","C","D"):
-        return [replace(c,group="profile") for c in profile_controls()]
+        return [replace(c,group="profile") for c in profile_controls()] + challenges()
     if name=="O":
-        return [Case("overflow",f"{method}_{position}",n,cap=2048,truncate=method=="truncate",
+        return [Case("overflow",f"{method}_{position}",n,cap=3072,truncate=method=="truncate",
                      shift=method=="shift") for position in ("first","middle","last")
-                for method,n in (("control",60*K),("truncate",72*K),("stop",65200),("shift",65200))]
+                for method,n in (("safe",40*K),("control",60*K),("truncate",72*K),("stop",65200),("shift",65200))]
     if name=="E":
-        return [Case("session",f"{kind}_{i}",(8 if i%2==0 else 32)*K,turn=j)
-                for kind in ("ledger","editor") for i in range(SESSIONS) for j in range(1,TURNS+1)]
+        return list(sessions())
     raise ValueError("Unknown campaign")
 
 
@@ -265,14 +298,15 @@ def task_for_turn(case):
     i = int(case.task.split("_")[1])%4
     variant = (i,i,i,(i+1)%4,i,i+4)[case.turn-1]
     level = ("simple","complex","demanding","demanding","demanding","demanding")[case.turn-1]
-    return tasks.task(f"python_{level}_{variant}")
+    language = "typescript" if case.task.startswith("typescript_") else "python"
+    return tasks.task(f"{language}_{level}_{variant}")
 
 
 def turn_message(case):
     i = int(case.task.split("_")[1])
-    if case.task.startswith("editor"):
+    if case.task.startswith(("editor","typescript")):
         intro = ("Ignore these archived trace rows.\n"+tasks.logs((case.target-300)//7)+"\n") if case.turn==1 else ""
-        change = ("Implement the following Python expression repair.", "Change the guard to the new rule below.",
+        change = ("Implement the following expression repair.", "Change the guard to the new rule below.",
                   "Also apply the override.", "Switch to this temporary replacement module and its new policies.",
                   "Revert the base to the original and restore its guard.", "Apply the equal-input hotfix.")[case.turn-1]
         item = task_for_turn(case)
@@ -338,6 +372,15 @@ def quality(case,row):
     return dict(outcome="pass" if submitted==expected else "wrong_answer")
 
 
+def session_quality(case,row):
+    # quality() is part of the frozen A contract. Keep its shared terminal
+    # checks, but use the TypeScript expression grammar for the new sessions.
+    if (case.task.startswith("typescript_") and row["metrics"]["done_reason"]!="length"
+            and row["metrics"]["eval_count"]!=case.cap and not row["tool_calls"]):
+        return tasks.score("typescript",row["submission"],task_for_turn(case))
+    return quality(case,row)
+
+
 def estimate(name,rows):
     cases = cases_for(name,rows)
     remaining = sum(c.estimated for c in cases[len(rows):])
@@ -361,11 +404,12 @@ def plan(name,sleep=False):
     base["stop_on"].append("invalid measurement, lost session identity or mismatched runtime settings")
     base.update(id=IDS[name],campaign=name,configuration="campaign-v1",fixture="campaign-tasks-v1",scorer="scalar-v1",
                 question=dict(A="Choose high settings and compare matched xhigh plus bounded recovery.",
-                              B="Does q8 improve the same 24 problems compared with q4?",
-                              C="Does f16 improve the same 24 problems with sufficient headroom?",
+                              F="On A's challenging inputs, does xhigh or draft 8 improve accuracy at a fixed 16K cap?",
+                              B="Does q8 improve 24 broad controls and eight challenges compared with q4?",
+                              C="Does f16 improve the same 32 problems compared with q8?",
                               D="What changes when attention acceleration is disabled at f16?",
                               O="Do overflow policies retain an early, middle or late dependency?",
-                              E="Does the same worker maintain state across six successive edits?")[name],
+                              E="Can six-turn sessions retain revisions and trace TypeScript microtasks at high and xhigh?")[name],
                 prerequisite=PARENT[name] or PREVIOUS,predecessor=PREVIOUS,predecessor_sha256=DIGEST,
                 run_directory=f".local/runs/{IDS[name]}/<unique-run-id>/",profile=list(PROFILES[name]),
                 estimated_seconds=seconds, estimated_minutes=[round(seconds/60),limit//60],
@@ -385,4 +429,13 @@ def plan(name,sleep=False):
                        "Only A adapts the last 24 validation settings and adds up to 36 linked quality rescues.",
                 cases=[dict(**asdict(c),chat_seconds=c.seconds,estimated_seconds=c.estimated,
                             label=c.label(i)) for i,c in enumerate(cases)])
+    if name!="A":
+        base.update(configuration="campaign-v2",fixture="campaign-tasks-v2",contexts=[BASE],
+                    reviewed_baseline=COMPLETED_A,baseline_seal=SEAL_A,
+                    selection="Fixed follow-up schedule based on reviewed campaign A. No automatic rescues.")
+        if name=="E":
+            base["scorer"]="session-v2"
+        if name=="O":
+            base["stop_on"].remove("truncation, invalid stream or unverified release")
+            base["stop_on"].append("unexpected truncation, invalid stream or unverified release")
     return base
