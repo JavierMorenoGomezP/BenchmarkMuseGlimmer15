@@ -1,6 +1,22 @@
-# Session handoff · 2026-12-31
+# Session handoff · 2027-01-01
 
-**Next action** — [Restore and verify the original q4_0 process](campaigns.md#terminal-commands) with all clients idle. Do not retry D or D128.
+**Next action** — Run [G8 and H8](campaigns.md#terminal-commands) after a clean preflight. These Q8 repeats are ready for owner execution. No Q8 repeat results are available yet. The current 64K recommendation is high, draft 4, batch 512, temperature 0, seed 7900 and 16,384 shared reasoning and output tokens with Flash Attention enabled. Q8 leads the matched cache comparison. Q4 is the profile tested in G and H. Whether Q8 improves longer editing sessions remains open.
+
+## 08l–08m · Q8 comparison ready
+
+The new runs use separate evidence directories and require the sealed Q4 measurements below. Keep the original Java wording to isolate the cache change. The review counts the ambiguous turns separately while retaining all official scores. Compare G8 on identical inputs and H8 by whole session, since replies affect subsequent turns. Estimated duration is 197 minutes with a combined 295-minute limit. One owner-started helper switches from Q4 to Q8 with Flash Attention enabled and restores the original profile after the queue. Verify restoration in both terminals before another run.
+
+## 08j–08k · Completed G and H
+
+Both Q4 campaigns verified hardware and release. Recorded execution took 3 h 18 min combined. No host or service swap activity was observed. Minimum free VRAM was 5.05 GiB in G and 4.97 GiB in H. Peak junction was 90 °C and 88 °C respectively.
+
+**G** · `38ee4ba9a7074abab693df9c7b01aa27` · 96/96 correct. Twelve two-expression programming tickets and four operational decisions each ran at three input sizes with both efforts. At 16K, 28K and 40K, xhigh added a median 6.9, 5.5 and 4.0 seconds respectively on matched calls, with zero gains or losses. These are repeated synthetic tasks with unrelated background files.
+
+**H** · `696d1d31ed4444b2ae45d7ee708a7ffd` · 188/192 correct, 94/96 per effort. All 16 sessions stayed resident through all twelve turns. Twelve sessions passed every turn. All 176 warm calls reported positive cache counts. Median request time was 13.2 s at high and 15.9 s at xhigh.
+
+All four misses occurred at Java turn 12 across both initial sizes and efforts. The original expression included a ceiling of 9, then a later policy introduced a ceiling of 6. The final request to remove the cap entirely did not explicitly name the ceiling to retain. The scorer removes only the later limit. All four expressions passed 900/1,176 inputs under that definition and 1,176/1,176 in a separate diagnostic check removing both limits. All three visible predictions were correct in every case. This is one repeated specification ambiguity and does not establish a general Java or memory failure. Future probes should name the two rules separately and include a visible row distinguishing them.
+
+Across G and H each effort scored 142/144. Summed request times were 4,259 s for high and 4,986 s for xhigh. Keep high as the default. F supports trying xhigh selectively on hard cases. No general accuracy estimate follows from pooling repeated prompts and selected failures.
 
 ## 08f–08ha · F16 and attention
 

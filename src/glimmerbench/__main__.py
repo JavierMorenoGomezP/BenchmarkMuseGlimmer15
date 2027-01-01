@@ -42,7 +42,7 @@ def main(args=None):
             parser.add_argument("--brief", action="store_true", help="omit per-request records")
         if operation!="review":
             parser.add_argument("--temporary-profiles",action="store_true",
-                                help="B/C/D or standalone D128, use the owner-started profile helper during live runs")
+                                help="G8/H8, B/C/D or standalone D128, use the owner-started profile helper during live runs")
             parser.add_argument("--resume", action="store_true", help="continue from verified campaign evidence after review")
         if operation in ("preview","run"):
             parser.add_argument("--sleep", action="store_true", help="one power-off countdown after the entire queue")

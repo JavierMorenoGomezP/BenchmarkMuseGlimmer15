@@ -8,6 +8,7 @@ import json
 from . import campaign_tasks as tasks, phase01p01_first_load as first
 from . import phase03p03_windows as windows, phase03p02_occupancy as occupancy
 from . import phase04p03_code_windows as previous
+from . import phase08p06_projects as projects, phase08p07_revisions as revisions
 
 PREVIOUS = "373ed9ef699443449bacf91abecb314b"
 DIGEST = "c2157b805e277e3945158356ad23b451ab8e17aa4055e6f049bb9744b70f3378"
@@ -18,6 +19,15 @@ SEAL_F = "f8913f7e005c1f375f364c19514cafa1bcaea4c128ae71c762d13809e5f25ce0"
 REVIEWED_D = "768fe3bafcc74cbaad484600541ae65c"
 SEAL_D = "47f98e256cd652cd0f7385746f59ff7a2f49e173e3041edcbe930ff1a65b4e48"
 SEAL_C = "33092c66b80959a357af6640261b7bfd08044fd8d5bc258ecd3f533213d8e0c0"
+SEAL_E = "e9138a51a169dbf667bc3e3ddb887bd33b1830cbfd75571e65238f3af64ecbed"
+SEAL_D128 = "390460ce0d457eb684dfea5d7084e9acd560cf6f085a12ecef56c3dad036b854"
+REPEATS = {"G8":"G","H8":"H"}
+REFERENCE_SEALS = {
+    "G":"17c5c3019a86956dd64e44587e0b8d4eab78eaeab80225df0aa70bbd340e5a2a",
+    "H":"7a8b173aa826626dea53d6e70923ca7369549706b016dacbfefcacc637ad9463",
+}
+WORK = ("G","H",*REPEATS)
+WORK_SECONDS = 295*60
 SERVICE_STUDY = ("B","C","D","D128")
 # Rounded request times in schedule order from the 24 A controls and all of F.
 # Reserve 16 seconds per cold call for release and cooling in the initial ETA.
@@ -28,11 +38,13 @@ PROFILE_SECONDS = (
 )
 IDS = dict(A="phase08p01_baseline", F="phase08p01a_confirmation", B="phase08p02_q8", C="phase08p03_f16",
            D="phase08p04_attention", O="phase08p04a_overflow", E="phase08p05_sessions",
-           D128="phase08p04b_attention_batch128")
-PARENT = dict(A=None,F="A",B="A",C="B",D="C",O="A",E="A",D128="C")
+           D128="phase08p04b_attention_batch128", G=projects.ID, H=revisions.ID,
+           G8="phase08p06a_projects_q8", H8="phase08p07a_revisions_q8")
+PARENT = dict(A=None,F="A",B="A",C="B",D="C",O="A",E="A",D128="C",G="E",H="E",**REPEATS)
 # All service profiles keep the broad controls and the same challenge stratum.
 PROFILES = dict(A=("q4_0",True), B=("q8_0",True), C=("f16",True), D=("f16",False), D128=("f16",False),
-                O=("q4_0",True), E=("q4_0",True), F=("q4_0",True))
+                O=("q4_0",True), E=("q4_0",True), F=("q4_0",True), G=("q4_0",True), H=("q4_0",True))
+PROFILES.update({name:PROFILES["B"] for name in REPEATS})
 MAX_RESCUES = 36
 K = 1024
 BASE = 64*K
@@ -105,6 +117,33 @@ class Case:
         body["options"].update(num_ctx=self.ctx,num_predict=self.cap,num_batch=self.batch,
                                draft_num_predict=self.draft,seed=self.seed,temperature=self.temperature)
         return body
+
+
+class WorkCase(Case):
+    """Keep earlier campaigns' six-turn contract and source fingerprints intact."""
+    def label(self,index):
+        suffix = f"_turn{self.turn:02d}" if self.turn else ""
+        return f"{index+1:03d}_{self.target//1024}k_{self.task}_{self.effort}{suffix}"
+
+    @property
+    def keep(self):
+        return 0 < self.turn < revisions.TURNS
+
+    def request(self,rows):
+        body = first.plan()["request"]
+        body.update(think=self.effort,truncate=self.truncate,shift=self.shift,
+                    keep_alive="3m" if self.keep else "5s",messages=case_messages(self,rows))
+        body["options"].update(num_ctx=self.ctx,num_predict=self.cap,num_batch=self.batch,
+                               draft_num_predict=self.draft,seed=self.seed,temperature=self.temperature)
+        return body
+
+
+def case_messages(case,rows):
+    if isinstance(case,WorkCase):
+        if case.turn:
+            return revisions.messages(case,rows)
+        return [dict(role="user",content=projects.prompt(case.task,case.target))]
+    return messages(case,rows)
 
 
 def fingerprint(obj):
@@ -227,6 +266,9 @@ def sessions():
 
 
 def schedule(name,rows=()):
+    if name in WORK:
+        name = REPEATS.get(name,name)
+        return list((projects if name=="G" else revisions).schedule(WorkCase))
     if name=="A":
         cases = main_cases()
         return cases + list(validation(rows[:len(cases)]))
@@ -397,6 +439,16 @@ def session_quality(case,row):
 
 
 def case_seconds(name,index,case):
+    if name in REPEATS:
+        # Keep the relative case weights, scaled to the measured Q4 wall times.
+        scale = 6988/9264 if name=="G8" else 4869/7176
+        return round(scale*case_seconds(REPEATS[name],index,case))
+    if name=="G":
+        return 18+round(case.target/900)+(36 if case.effort=="high" else 57)
+    if name=="H":
+        # Cold prompt ingestion, increasingly complex revisions and final release.
+        return (8+round(case.target/900) if not case.warm else 0) + (
+            20 if case.turn<=3 else 32) + (10 if case.effort=="xhigh" else 0) + (10 if not case.keep else 0)
     if name=="D128":
         # Unmeasured attention-off throughput. Allow 50% extra request time to start.
         return round(1.5*PROFILE_SECONDS[index])+16
@@ -427,7 +479,11 @@ def plan(name,sleep=False):
         base["stop_on"].append("overflow probe outside its specified bounds")
     base["stop_on"].append("invalid measurement, lost session identity or mismatched runtime settings")
     base.update(id=IDS[name],campaign=name,configuration="campaign-v1",fixture="campaign-tasks-v1",scorer="scalar-v1",
-                question=dict(A="Choose high settings and compare matched xhigh plus bounded recovery.",
+                question=dict(G8="Does Q8 retain G accuracy and change latency on identical project inputs?",
+                              H8="Does Q8 change twelve-turn revision accuracy or session latency against H?",
+                              G="How do high and xhigh compare on fresh repairs and decisions at 16K, 28K and 40K input?",
+                              H="Can high and xhigh maintain policy changes and rollbacks across twelve turns?",
+                              A="Choose high settings and compare matched xhigh plus bounded recovery.",
                               F="On A's challenging inputs, does xhigh or draft 8 improve accuracy at a fixed 16K cap?",
                               B="Does q8 improve 24 high controls and the 32 effort and draft comparisons against q4?",
                               C="Does f16 improve the same 56 calls compared with q8?",
@@ -458,6 +514,20 @@ def plan(name,sleep=False):
         base.update(configuration="campaign-v2",fixture="campaign-tasks-v2",contexts=[BASE],
                     reviewed_baseline=COMPLETED_A,baseline_seal=SEAL_A,
                     selection="Fixed follow-up schedule based on reviewed campaign A. No automatic rescues.")
+        if name in WORK:
+            original = REPEATS.get(name,name)
+            base.update(configuration="workbench-v1",fixture="tickets-v1" if original=="G" else "revisions-v1",
+                        scorer="paired-edits-v1" if original=="G" else "revision-policy-v1",
+                        sessions_seal=SEAL_E,reviewed_stop_seal=SEAL_D128,
+                        combined_limit_seconds=WORK_SECONDS,
+                        selection="Fixed paired effort order. No automatic retries or rescues.",
+                        policy="Fresh Q4 admission, verified runtime, >3 GiB free, no paging. Stop on any hardware failure.")
+            if name in REPEATS:
+                base.update(configuration="workbench-q8-v1",reference_seal=REFERENCE_SEALS[original],
+                            comparison="Repeat the Q4 schedule with Q8 KV and Flash Attention on.",
+                            policy="Verify Q8 runtime, >3 GiB free, no paging. Stop on any hardware failure.")
+            if original=="H":
+                base.update(turns=revisions.TURNS,input_policy="Verify rendered history and 512 reserve")
         if name=="E":
             base["scorer"]="session-v2"
         if name in SERVICE_STUDY:

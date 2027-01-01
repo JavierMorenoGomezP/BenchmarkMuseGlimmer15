@@ -1,6 +1,6 @@
 # Running the 64K campaigns
 
-[A, F, E, O, B and C](state.md) are complete. D stopped before residency on its first load. D128 stopped during prompt processing. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
+[A, F, E, O, B, C, G and H](state.md) are complete. D stopped before residency on its first load. D128 stopped during prompt processing. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
 
 | Campaign | Batch | Verified | Correct | Time | KV / Flash Attention |
 |---|---:|---:|---:|---:|---|
@@ -13,6 +13,74 @@ D128 has a four-hour limit and 56 cold requests. The initial ETA allows 50% extr
 
 ## Terminal commands
 
+### G8 and H8 · Q8 repeats
+
+These are new runs. Keep other Ollama clients closed and use the integrated display in your Ubuntu desktop session. The GNOME inhibitor can delay idle locking. In terminal 1, check the original q4_0 service and the sealed reference runs.
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+export PYTHONPATH="$PWD/src"
+python3 -m glimmerbench campaign preview G8 H8 --temporary-profiles --brief
+python3 -m glimmerbench campaign preflight G8 H8 --temporary-profiles
+```
+
+Continue only with `"blockers": []`. In terminal 2, review [the helper](../tools/ollama_profiles.py) in a trusted checkout and authorize its one-use administrative session. It restarts the idle Ollama service using a temporary systemd override under `/run`.
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+pkexec /usr/bin/python3 -I -S "$PWD/tools/ollama_profiles.py"
+```
+
+Leave terminal 2 open. Once it reports ready, start the queue in terminal 1 within 15 minutes.
+
+```bash
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run G8 H8 --temporary-profiles
+```
+
+Expect one verified B profile (Q8 with Flash Attention) for both parts and a single restoration to q4_0. The helper waits up to 30 seconds for a lingering worker during restoration. It never forces a busy service to restart. The runner checks the restored process startup journal as well as the unit. Check both terminals for confirmation. If either release or restoration fails, stop for review.
+
+```bash
+python3 -m glimmerbench campaign review G8 H8 --brief
+```
+
+The PC stays on by default. Append `--sleep` to the run command only for optional power-off. Ctrl+C pauses the queue. After verified cleanup and restoration from a pause or time stop, add `--resume` to preview, preflight and run, using a fresh helper. Keep both names to skip finished work. A resumed conversation restarts cold with its saved history. Hardware failures block resume.
+
+**Comparison protocol.** G8 and H8 use the [G and H protocol](#g-and-h-protocol) with q8_0 KV and Flash Attention on. Keep all other request settings, order, fixtures and scoring. The Q4 wall times give an initial estimate of 116 + 81 minutes. The combined 295-minute ceiling and four-hour part limits still apply. The selected references must match their reviewed seals before the profile switch. G8 requires identical prompts and measured input counts for all 96 calls. H8 matches the initial packet and count in each of 16 sessions, then uses its own replies for the remaining turns. Compare gains and losses on complete sessions. Use uninterrupted common perfect sessions for latency. Java turn 12 remains in the score and appears separately because of the [two possible readings](state.md). Favor Q8 if it preserves accuracy and headroom without a material latency penalty. Review any new failures before changing the recommendation.
+
+### Archived Q4 commands
+
+**G and H completed.** Use the review command below for saved results. The following launch instructions document the original runs on q4_0. No profile helper is needed. Leave other clients closed and the display on the integrated GPU. Run in the active Ubuntu desktop. The inhibitor delays idle blanking and may delay screen locking.
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+export PYTHONPATH="$PWD/src"
+python3 -m glimmerbench campaign preview G H --brief
+python3 -m glimmerbench campaign preflight G H
+```
+
+Continue only with an empty blockers list.
+
+```bash
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run G H
+```
+
+This leaves the PC on. Append `--sleep` only for optional normal power-off after the queue. Ctrl+C pauses the run. Review before resuming. After a clean pause or budget stop add `--resume` to preview, preflight and run. A new invocation gets a fresh combined time limit. Completed cases are carried and an interrupted request runs again. A resumed conversation replays saved visible answers and marks its first resumed request cold. Hardware faults require separate review. Either campaign can also run alone.
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+PYTHONPATH=src python3 -m glimmerbench campaign review G H --brief
+```
+
+### G and H protocol
+
+Both use the standard monitored 64K controls below, q4_0 KV, runtime-confirmed Flash Attention, 16,384 combined reasoning and answer tokens, batch 512, draft 4, seed 7900 and temperature 0. No automatic retries. Compare high and xhigh. Verify the running q4_0 process from its startup journal in addition to the service unit. Keep more than 3 GiB VRAM free, zero paging and all [desktop protections](protocol.md). Each campaign has a four-hour limit. The combined invocation allows 295 minutes including admission and recovery before any optional shutdown countdown. The runner reserves the full next request and cleanup allowance and may stop early. A and E timings informed estimates by effort, size and turn. New workloads may differ.
+
+**G** (`tickets-v1`, 96 cold calls, about 154 min). Twelve tickets cover Python, Java, TypeScript and SQL. For each, repair two linked expressions and predict four rows. Check all 968 combinations of the five inputs with the restricted interpreter. Two crew scheduling and two account reconciliation questions use exhaustive enumeration and an independent revision merge. Answers must be exact and correctly typed. Use deterministic synthetic repository files at 16K, 28K and 40K rendered input, rotating size order. Check actual input within 1% and require paired prompt hashes and measured counts to match. Report effort gains, losses and time on common passes per size. Repeated sizes test robustness of the same sixteen tasks. Prefer high unless xhigh repeatedly improves the same task without introducing losses.
+
+**H** (`revisions-v1`, 192 calls, about 120 min). For each language, start at 8K and 32K with both efforts in counterbalanced order. Each of the 16 conversations has 12 turns, including a temporary replacement, rollback, exception and precedence reversal. Verify each revision over 1,176 inputs plus three predictions. Preserve the worker for turns 1–11 with three-minute expiry, then use five-second expiry and verify release. Apply E's history bounds and 512-token reserve. Score against the requested state even after a wrong reply. Responses differ between arms, so compare complete 12/12 sessions and failures by turn. Separate cold restarts from uninterrupted sessions. If state is lost, recommend explicit checkpoints at the affected edits. No generated program is run. These are exploratory development fixtures, separate from the final holdout.
+
+### Earlier D128 recovery
+
 **D128 stopped. Do not resume or rerun it.** Its temporary override was removed but the original q4_0 process still needed restoration at review time. Close other inference clients. Check for an empty model list and no active connections.
 
 ```bash
@@ -20,7 +88,7 @@ ollama ps
 ss -Htn state established 'sport = :11434'
 ```
 
-If still running the temporary f16 profile, restart only while the service is idle and the configured unit has returned to q4_0. Verify the current process startup log shows `OLLAMA_KV_CACHE_TYPE:q4_0`.
+The original q4_0 profile was verified before G and H. If still running the temporary f16 profile on another recovery, restart only while the service is idle and the configured unit has returned to q4_0. Verify the current process startup log shows `OLLAMA_KV_CACHE_TYPE:q4_0`.
 
 ```bash
 sudo systemctl try-restart ollama.service

@@ -42,6 +42,10 @@ def check_process(pid,target):
             raise RuntimeError(f"Running service differs from unit for {key}")
 
 
+class ResidentBusy(RuntimeError):
+    """A model or worker is still present. Never force its release."""
+
+
 def idle_pid():
     pid = int(systemctl("show",UNIT,"-p","MainPID","--value"))
     if pid<=1 or Path(f"/proc/{pid}/comm").read_text().strip()!="ollama":
@@ -54,14 +58,17 @@ def idle_pid():
     try:
         conn.request("GET","/api/ps")
         response = conn.getresponse()
-        if response.status!=200 or json.loads(response.read(65536))["models"]!=[]:
-            raise RuntimeError("Resident model or ambiguous model inventory")
+        models = json.loads(response.read(65536))["models"] if response.status==200 else None
+        if not isinstance(models,list):
+            raise RuntimeError("Ambiguous model inventory")
+        if models:
+            raise ResidentBusy("Resident model")
     finally:
         conn.close()
     for path in Path("/proc").glob("[0-9]*/comm"):
         try:
             if path.read_text().strip() in ("llama-server","ollama_llama_ser"):
-                raise RuntimeError("Active model worker")
+                raise ResidentBusy("Active model worker")
         except ProcessLookupError:
             continue
         except FileNotFoundError:
@@ -90,9 +97,22 @@ class Profiles:
             DROP.unlink()
             self.owned = None
 
-    def restart(self, target):
+    def restart(self, target, *, restoring=False):
         systemctl("daemon-reload")
-        if settings()!=target or idle_pid()!=self.pid:
+        deadline = time.monotonic()+30
+        while True:
+            if settings()!=target:
+                raise RuntimeError("Service state changed before restart")
+            try:
+                current = idle_pid()
+                break
+            except ResidentBusy:
+                # After cancellation a short-lived worker can outlast the queue.
+                # Wait only on restoration, then repeat every idle/identity check.
+                if not restoring or time.monotonic()>=deadline:
+                    raise
+                time.sleep(1)
+        if current!=self.pid:
             raise RuntimeError("Service state changed before restart")
         systemctl("try-restart",UNIT)
         # Type=simple can report success before the API listener is ready.
@@ -135,7 +155,7 @@ class Profiles:
             self.remove()
             # Remove our runtime settings even if an active client, changed PID
             # or failed service prevents a safe restart. Never force release.
-            self.restart(self.original)
+            self.restart(self.original,restoring=True)
             self.dirty = False
             print("Original Ollama profile restored",flush=True)
 
@@ -144,7 +164,8 @@ def serve(conn):
     session = Profiles()
     try:
         while True:
-            conn.settimeout(4*3600+600)
+            # G8 and H8 share one Q8 profile for up to 295 minutes.
+            conn.settimeout((5 if session.next==b"C" else 4)*3600+600)
             code = conn.recv(16)
             if code in (b"",b"restore"):
                 break

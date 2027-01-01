@@ -266,8 +266,8 @@ class Campaign(LookupFixture):
             self.sent.append(self.now)
             c = plans.Case(**self.s.active_case["case"])
             self.sent_cases.append(c)
-            self.expiry = self.now+(180 if c.keep else 5)
             self.bodies.append(self.s.ctx.Process.call_args.kwargs["args"][2])
+            self.expiry = self.now+{"3m":180,"5s":5}[self.bodies[-1]["keep_alive"]]
         def receive():
             if not channel.send.called:
                 return "port", 12345
@@ -435,6 +435,32 @@ class Campaign(LookupFixture):
         self.assertTrue(rows[4]["warm"])
         self.assertEqual(data["status"],"completed")
 
+    def test_workbench_runs_every_case_and_resumes_mid_revision(self):
+        self.enterContext(patch.object(runner,"check_parent"))
+        self.enterContext(patch.object(runner,"check_running_cache"))
+        self.interrupt_at = 104
+        args = ["campaign","run","G","H"]
+        self.assertEqual(main(args),130)
+        self.assertEqual(self.summary()["release"],"verified")
+        self.assertEqual(main(args+["--resume","--sleep"]),2)
+        self.assertEqual(len(self.sent),289)
+        self.assertEqual(self.bodies[103],self.bodies[104])
+        self.assertEqual(main(["campaign","review","G","H","--brief"]),0)
+        self.shutdown.assert_called_once_with()
+
+    def test_workbench_combined_budget_and_prestart_refusal(self):
+        self.enterContext(patch.object(runner,"check_parent"))
+        with patch.object(runner,"check_running_cache",side_effect=RuntimeError("f16")):
+            self.assertEqual(main(["campaign","run","G","H","--sleep"]),2)
+        self.shutdown.assert_not_called()
+        self.assertFalse(self.sent)
+        with patch.object(runner,"check_running_cache"),patch.object(plans,"WORK_SECONDS",2020):
+            self.assertEqual(main(["campaign","run","G","H"]),2)
+            self.assertEqual(self.summary()["status"],"budget")
+            self.assertLess(self.now-100,2020)
+            self.assertEqual(runner.history("G")[1]["status"],"completed")
+            self.assertLess(len(self.sent),288)
+
     def test_combined_shutdown(self):
         self.enterContext(patch.object(runner,"check_parent"))
         self.assertEqual(main(["campaign","run","E","O","--sleep"]),2)
@@ -570,6 +596,44 @@ class Campaign(LookupFixture):
             return dict(self.settings(*args),kv=kv,flash=attention)
         self.enterContext(patch.object(evidence,"settings",side_effect=settings))
         return client
+
+    def test_q8_repeat_queue_restores_once_and_resumes_mid_history(self):
+        self.mock_profiles()
+        cache = self.enterContext(patch.object(runner,"check_running_cache"))
+        def reference(name):
+            rows = []
+            for i,c in enumerate(plans.schedule(plans.REPEATS[name])):
+                rows.append(dict(result(c),label=c.label(i),warm=c.warm,
+                                 prompt_sha256=plans.fingerprint(plans.case_messages(c,[])) if c.turn<=1 else "other",
+                                 metrics=dict(prompt_eval_count=c.target)))
+            return rows
+        self.enterContext(patch.object(runner,"check_parent",side_effect=reference))
+        args = ["G8","H8","--temporary-profiles"]
+        self.interrupt_at = 104
+        self.assertEqual(main(["campaign","run",*args]),130)
+        self.assertEqual(self.events,["B","restore"])
+        self.assertEqual(self.summary()["release"],"verified")
+        self.assertEqual(main(["campaign","preview",*args,"--resume","--brief"]),0)
+        self.assertEqual(main(["campaign","run",*args,"--resume"]),2)
+        self.assertEqual(self.events,["B","restore","B","restore"])
+        self.assertEqual(len(self.sent),289)
+        self.assertEqual(self.bodies[103],self.bodies[104])
+        cache.assert_any_call("q8_0")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["campaign","review","G8","H8","--brief"]),0)
+        self.assertIn("Q4 G to Q8 G8",out.getvalue())
+        self.assertIn("16 complete session pairs",out.getvalue())
+        self.assertIn("15 uninterrupted pairs",out.getvalue())
+        self.assertIn("Ambiguous Java turn 12",out.getvalue())
+
+    def test_q8_both_parents_required_before_connecting(self):
+        with patch.object(runner,"ProfileClient") as client, patch.object(
+                runner,"check_parent",side_effect=[[],RuntimeError("missing H")]):
+            self.assertEqual(main(["campaign","run","G8","H8","--temporary-profiles","--sleep"]),2)
+            client.assert_not_called()
+        self.assertFalse(self.sent)
+        self.shutdown.assert_not_called()
 
     def test_combined_profiles(self):
         self.mock_profiles()

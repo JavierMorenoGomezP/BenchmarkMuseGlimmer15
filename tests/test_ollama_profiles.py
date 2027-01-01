@@ -50,6 +50,36 @@ class TemporaryProfiles(unittest.TestCase):
         self.assertEqual(self.active,self.initial)
         conn.sendall.assert_called_with(b"restored")
 
+    def test_one_q8_switch_covers_the_entire_workbench(self):
+        conn = Mock()
+        conn.recv.side_effect = [b"B",b"restore"]
+        helper.serve(conn)
+        self.assertGreater(conn.settimeout.call_args.args[0],295*60)
+        self.assertEqual(self.actions.count("try-restart"),2)
+        conn.sendall.assert_called_with(b"restored")
+
+    def test_restore_waits_only_for_transient_residency(self):
+        session = helper.Profiles()
+        session.switch(b"B")
+        self.idle.side_effect = [helper.ResidentBusy(),self.pid,self.pid+1]
+        with patch.object(helper.time,"sleep") as sleep:
+            session.restore()
+        sleep.assert_called_once_with(1)
+        self.assertEqual(self.active,self.initial)
+        self.assertFalse(session.dirty)
+
+    def test_restore_refuses_persistent_residency_or_replaced_process(self):
+        session = helper.Profiles()
+        session.switch(b"B")
+        self.idle.side_effect = helper.ResidentBusy()
+        with patch.object(helper.time,"monotonic",side_effect=[0,30]), self.assertRaises(helper.ResidentBusy):
+            session.restore()
+        self.idle.side_effect = [helper.ResidentBusy(),self.pid+1]
+        with patch.object(helper.time,"sleep"), self.assertRaisesRegex(RuntimeError,"changed"):
+            session.restore()
+        self.assertEqual(self.actions.count("try-restart"),1)
+        self.assertTrue(session.dirty)
+
     def test_disconnect_and_invalid_requests_restore(self):
         for command in (b"",b"D",b"other"):
             conn = Mock()

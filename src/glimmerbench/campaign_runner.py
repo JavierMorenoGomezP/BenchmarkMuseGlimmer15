@@ -41,6 +41,8 @@ def read(path):
 
 
 def score(name,case,row):
+    if name in plans.WORK:
+        return evidence.work_score(case,row)
     return plans.session_quality(case,row) if name=="E" else plans.quality(case,row)
 
 
@@ -132,12 +134,12 @@ def history(name):
                     or dispatch["label"]!=label or dispatch["monotonic"]!=row["dispatch_monotonic"]
                     or dispatch["max_requests"]!=1 or dispatch["requested_context"]!=case.ctx
                     or dispatch["prompt_sha256"]!=row["prompt_sha256"]
-                    or row["prompt_sha256"]!=plans.fingerprint(plans.messages(case,rows))
+                    or row["prompt_sha256"]!=plans.fingerprint(plans.case_messages(case,rows))
                     or row["quality"]!=score(name,case,row) or row["answer"]!=(row["quality"]["outcome"]=="pass")
                     or any(row[k]!=v for k,v in response.items())
                     or data["hashes"][label]!=plans.fingerprint(row)):
                 raise ValueError(f"Inconsistent campaign evidence at {label}")
-            evidence.verify(name,case,row,rows)
+            evidence.verify_case(name,case,row,rows)
             rows.append(row)
         if (not desktop.finite(data["elapsed"]) or data["elapsed"]<elapsed
                 or data["deadline_seconds"]!=deadline or data["groups"]!=evidence.summarize(name,rows)
@@ -156,6 +158,14 @@ def history(name):
 def validate_selection(names,temporary=False):
     if len(set(names))!=len(names) or not names:
         raise ValueError("Select each campaign once")
+    if any(n in plans.REPEATS for n in names):
+        if not temporary or any(n not in plans.REPEATS for n in names):
+            raise ValueError("Select G8 and/or H8 with --temporary-profiles in a separate queue")
+        return
+    if any(n in plans.WORK for n in names):
+        if temporary or any(n not in plans.WORK for n in names):
+            raise ValueError("G and H use the restored q4_0 service without temporary profiles")
+        return
     if "D128" in names:
         if len(names)!=1:
             raise ValueError("Run D128 separately after reviewing the D memory stop")
@@ -176,6 +186,18 @@ def check_parent(name):
     rows,data,seal,_ = history(parent)
     if not data or data["status"]!="completed":
         raise RuntimeError(f"Complete and review {parent} before {name}")
+    if name in plans.REPEATS:
+        if seal!=plans.REFERENCE_SEALS[parent]:
+            raise RuntimeError(f"Restore the reviewed {parent} evidence before {name}")
+        check_parent(parent)
+        return rows
+    if name in plans.WORK:
+        _,stop,signature,attempts = history("D128")
+        if (seal!=plans.SEAL_E or attempts!=1 or signature!=plans.SEAL_D128
+                or not stop or stop["status"]!="failed" or stop["release"]!="unverified"):
+            raise RuntimeError("Restore the reviewed E and D128 evidence before G or H")
+        check_parent("D128")
+        check_parent("E")
     if parent=="A" and seal!=plans.SEAL_A:
         raise RuntimeError(f"Restore the reviewed campaign A chain ending at {plans.COMPLETED_A}")
     if name=="B":
@@ -217,6 +239,18 @@ class Attempt(guard.Evidence):
     def admit(self):
         if not self.carry:
             super().admit()
+
+
+def check_running_cache(expected="q4_0"):
+    """A removed drop-in can leave an older process running a different cache."""
+    args = ("systemctl","show","ollama.service","-p","MainPID","--value")
+    pid = desktop.command(*args)
+    if not pid or not pid.isdecimal() or int(pid)<=1:
+        raise RuntimeError("Cannot identify the running Ollama process")
+    line = desktop.command("journalctl","-b","-u","ollama.service","_PID="+pid,
+                           "-g","server config","-n","1","-o","cat","--no-pager")
+    if not line or f"OLLAMA_KV_CACHE_TYPE:{expected}" not in line.split() or desktop.command(*args)!=pid:
+        raise RuntimeError(f"Running Ollama {expected} startup profile unverified. Review the active service.")
 
 
 def baseline():
@@ -263,6 +297,7 @@ class ProfileClient:
         service,issues = desktop.service(expected_kv="q4_0")
         if issues or service["unit_settings"]["FLASH_ATTENTION"] not in (None,"auto","1","true"):
             raise RuntimeError("Original service profile could not be verified")
+        check_running_cache()
         print("Verified restoration of the original Ollama profile.",flush=True)
 
 
@@ -281,6 +316,7 @@ class Batch:
         self.scale_work = 0
         self.previous_temperature = 0
         self.start_date = datetime.fromtimestamp(time.time()).date()
+        self.work_deadline = time.monotonic()+plans.WORK_SECONDS if names[0] in plans.WORK else None
         self.start_time = time.monotonic()
 
     def cancel(self,*args):
@@ -346,8 +382,13 @@ class Batch:
             self.estimates[name] = (remaining_seconds(name,data),plans.estimate(name,rows))
         if not pending or (self.resume and not any(any((guard.ROOT.parent/plans.IDS[n]).glob("*")) for n in names)):
             raise ValueError("No matching campaign to resume")
+        self.references = {}
         if self.temporary:
-            check_parent(pending[0])
+            if pending[0] in plans.REPEATS:
+                self.references = {n:check_parent(n) for n in pending}
+                check_running_cache()
+            else:
+                check_parent(pending[0])
             self.profiles = ProfileClient()
             # Defer SIGINT while a switch is in flight so its acknowledgement
             # cannot be mistaken for the subsequent restoration response.
@@ -357,18 +398,29 @@ class Batch:
         self.pending = pending
         self.prepare(pending[0])
 
+    def switch_profile(self,name):
+        if name!=self.pending[0]:
+            # Validate the completed predecessor before changing service settings.
+            check_parent(name)
+        self.check()
+        self.profiles.switch("D" if name=="D128" else name)
+
     def prepare(self,name):
         self.name = name
         self.started = False
         if self.temporary:
-            if name!=self.pending[0]:
-                # Check the completed predecessor and its measured headroom
-                # before changing the service, then repeat full live admission.
-                check_parent(name)
-            self.check()
-            self.profiles.switch("D" if name=="D128" else name)
+            if name in plans.REPEATS:
+                # Both repeats share the same Q8 profile throughout this invocation.
+                self.check()
+                if name==self.pending[0]:
+                    self.profiles.switch("B")
+            else:
+                self.switch_profile(name)
             self.check()
         self.rows,self.last,self.parent,self.ordinal = history(name)
+        if name in self.references:
+            for ref,row in zip(self.references[name][:len(self.rows)],self.rows,strict=True):
+                evidence.match_reference(ref,row)
         self.carried = len(self.rows)
         self.elapsed = self.last["elapsed"] if self.last else 0
         self.verified = []
@@ -388,6 +440,9 @@ class Batch:
             s.plan["reviewed_stop"] = REVIEWED_A
         s.plan["queue_seconds"] = remaining_seconds(name,self.last)
         self.limit = self.elapsed + s.plan["queue_seconds"]
+        if self.work_deadline is not None:
+            check_running_cache(plans.PROFILES[name][0])
+            s.plan["queue_seconds"] = min(s.plan["queue_seconds"],self.work_deadline-time.monotonic())
         if s.plan["queue_seconds"]<=0:
             raise TimeoutError("Campaign budget exhausted")
         s.store = Attempt(name,self.ordinal)
@@ -396,6 +451,9 @@ class Batch:
         s.cancel_check = self.check
         s.admit((s.plan["id"],))
         evidence.service(s.inventory,name)
+        if self.work_deadline is not None:
+            s.deadline = min(s.deadline,self.work_deadline)
+            check_running_cache(plans.PROFILES[name][0])
         s.cancel_check = None
         self.check()
 
@@ -421,6 +479,8 @@ class Batch:
         for name in self.pending[self.pending.index(self.name)+1:]:
             budget,estimate = self.estimates[name]
             remaining += min(budget,estimate*scale)
+        if self.work_deadline is not None:
+            remaining = min(remaining,self.work_deadline-now)
         eta = progress.finish_time(self.start_date,time.time(),max(0,remaining))
         count = len(plans.cases_for(self.name,self.rows))
         print(f"[{i+1}/{count}] {self.name} {case.label(i)} | ETA {eta}",flush=True)
@@ -531,7 +591,9 @@ class Batch:
                 live.reuse.require_resident(obs,s.resident_worker)
             record["paging_delta"] = s.paging_delta
             record["runtime"] = evidence.settings(record["dispatch_monotonic"],s.last_sample,s.deadline,warm)
-            evidence.verify(self.name,c,record,self.rows)
+            evidence.verify_case(self.name,c,record,self.rows)
+            if self.name in self.references:
+                evidence.match_reference(self.references[self.name][len(self.rows)],record)
             if time.monotonic()>=s.deadline:
                 raise TimeoutError("Deadline during verification")
             if c.keep and record["submission"] is None:
@@ -574,6 +636,8 @@ class Batch:
         s.store.write("seal",digest(s.store.path))
         self.started = False
         evidence.report(self.name,self.rows,data)
+        if self.name in self.references:
+            evidence.compare_repeat(self.name,self.references[self.name],self.rows)
         if status=="budget":
             print("Time stop. Review the saved results. --resume starts a new four-hour continuation.")
         if status=="paused":
@@ -645,6 +709,8 @@ def command(args):
                 complete = False
                 continue
             evidence.report(name,rows,data,verbose=not args.brief)
+            if name in plans.REPEATS:
+                evidence.compare_repeat(name,check_parent(name),rows)
             if name in plans.SERVICE_STUDY:
                 evidence.compare_profile(check_parent(name),rows,reduced_batch=name=="D128")
             complete &= data["status"]=="completed"
@@ -668,6 +734,9 @@ def command(args):
                       f'~{plan["estimated_minutes"][0]} min | budget {plan["queue_seconds"]/60:.1f} min')
             if args.temporary_profiles:
                 print(preview[0]["restore"])
+            if names[0] in plans.WORK:
+                mode = "One Q8 switch for the queue." if args.temporary_profiles else "No profile switches."
+                print(f"Whole invocation limited to {plans.WORK_SECONDS//60} min. {mode}")
             print(f'Queue estimate {round(sum(p["estimated_seconds"] for p in preview)/60)} min. '
                   f'{preview[-1]["shutdown"]}')
             return 0
@@ -680,11 +749,16 @@ def command(args):
         report = inventory.inventory(wake_gpu=True,expected_kv=plans.PROFILES[target][0])
         try:
             evidence.service(report,target)
+            if pending[0] in plans.WORK:
+                check_running_cache()
             plans.prerequisite(guard.ROOT.parent)
             if args.temporary_profiles:
                 report["deferred_live_checks"] = {n:plans.PROFILES[n] for n in pending}
                 report["profile_helper"] = "One separate administrator session required for the live queue"
-                check_parent(pending[0])
+                if pending[0] in plans.REPEATS:
+                    check_parents(pending)
+                else:
+                    check_parent(pending[0])
             else:
                 check_parents(pending)
             if not args.resume and any(history(n)[1] for n in pending):

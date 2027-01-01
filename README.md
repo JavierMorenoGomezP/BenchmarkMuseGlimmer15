@@ -12,10 +12,9 @@ export PYTHONPATH="$PWD/src"
 python3 --version
 python3 -m glimmerbench profile
 python3 -m unittest discover -s tests -v
-# Offline preview of the stopped configuration
-python3 -m glimmerbench campaign preview D128 --temporary-profiles --brief
+python3 -m glimmerbench campaign preview G8 H8 --temporary-profiles --brief
 # Review requires the saved local evidence.
-python3 -m glimmerbench campaign review A F E O B C --brief
+python3 -m glimmerbench campaign review A F E O B C G H --brief
 python3 -m glimmerbench review phase03p02_occupancy
 python3 -m glimmerbench review phase03p03_windows
 python3 -m glimmerbench review phase03p04_matched_windows
@@ -30,7 +29,7 @@ python3 -m glimmerbench review phase06p01_expansion
 
 ## Latest result
 
-The [programming window study](docs/state.md#08c--programming-window-results) completed 36/36 with 33 correct. At 40K input, 64K and 128K gave identical repairs and nearly identical times. The [64K baseline](docs/state.md#08d--completed-64k-baseline) verified 284 calls with 273 correct. F scored 23/32 on selected challenges, E scored 94/96 across six-turn conversations and O scored 8/15 including deliberate overflow. B scored 54/56 with Q8 versus 47/56 with Q4. C scored 51/56 with f16. D stopped during loading at 1.28 GiB free with Flash Attention off. D128 loaded at batch 128 but crossed the 3 GiB margin during prompt processing. [Verify service recovery](docs/campaigns.md#terminal-commands) before further testing. The campaign guide covers multi-part runs, profile changes, interruption, explicit resume and optional power-off.
+The [programming window study](docs/state.md#08c--programming-window-results) completed 36/36 with 33 correct. At 40K input, 64K and 128K gave identical repairs and nearly identical times. The [64K baseline](docs/state.md#08d--completed-64k-baseline) verified 284 calls with 273 correct. F scored 23/32 on selected challenges, E scored 94/96 across six-turn conversations and O scored 8/15 including deliberate overflow. B scored 54/56 with Q8 versus 47/56 with Q4. C scored 51/56 with f16. D stopped during loading at 1.28 GiB free with Flash Attention off. D128 loaded at batch 128 but crossed the 3 GiB margin during prompt processing. On q4_0, [G and H](docs/state.md) scored 96/96 on new tasks and 188/192 on 12-turn sessions. All four misses involved one ambiguous Java instruction. [Repeat G and H with Q8](docs/campaigns.md#terminal-commands) using separate G8 and H8 evidence. The combined estimate is 3 h 17 min.
 
 The [128K retrieval comparison](docs/state.md#08b--retrieval-reliability-results) verified all 43 calls and release. Medium answered all nine tested 64K–96K lookups correctly. The four matched output controls had the same outcomes as their dynamic counterparts. See the [configuration inventory](docs/programming-configuration.md) for the controls available on this build.
 

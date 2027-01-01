@@ -1,5 +1,6 @@
 """Campaign measurement checks shared by live supervision and offline replay."""
 from collections import Counter, defaultdict
+from dataclasses import replace
 import inspect
 import json
 import re
@@ -131,11 +132,55 @@ def verify(name,case,row,prior):
         raise ValueError("Unverified residency or release")
 
 
+def verify_measurement(name,case,row,prior):
+    # H has real growing history and the same Q4 session controls as E.
+    if name=="H" and plans.PROFILES[name]!=plans.PROFILES["E"]:
+        raise ValueError("Unexpected revision session profile")
+    verify("E" if name=="H" else name,case,row,prior)
+    if name=="G":
+        for other in prior:
+            c = other["case"]
+            if c["task"]==case.task and c["target"]==case.target:
+                if (other["prompt_sha256"]!=row["prompt_sha256"]
+                        or other["metrics"]["prompt_eval_count"]!=row["metrics"]["prompt_eval_count"]):
+                    raise ValueError("Unequal inputs in matched effort pair")
+
+
+def verify_case(name,case,row,prior):
+    if name not in plans.REPEATS:
+        return verify_measurement(name,case,row,prior)
+    if case.turn:
+        # Apply the same growing-history bounds as E/H, including a cold resume.
+        # Only the initial packet has a fixed target. Keep the recorded case intact.
+        count = row["metrics"]["prompt_eval_count"]
+        if type(count) is not int or not case.target-500<=count<=case.target+(case.turn-1)*2500+500:
+            raise ValueError("Unexpected session history size")
+        case = replace(case,target=count)
+    verify(name,case,row,prior)
+
+
+def match_reference(ref,row):
+    # G's sealed input pairs also bind both efforts in G8. H8 feeds back its
+    # own saved responses, so only turn one has a fixed rendered prompt.
+    if (ref["case"]!=row["case"] or ref["label"]!=row["label"]
+            or (row["case"]["turn"]<=1 and (
+                ref["prompt_sha256"]!=row["prompt_sha256"]
+                or ref["metrics"]["prompt_eval_count"]!=row["metrics"]["prompt_eval_count"]))):
+        raise ValueError(f"Unmatched Q4 reference at {row['label']}")
+
+
 def contract(name):
     # Freeze all choices which can change a score, resumed prompt or conditional branch.
     # The rendered schedule binds this campaign only. Editing a later schedule
     # must not silently invalidate a completed earlier experiment.
     sources = [plans.Case,plans.quality,plans.messages,verify,parse,service,plans.tasks._unique]
+    if name in plans.WORK:
+        sources.extend((plans.WorkCase,plans.case_messages,plans.projects,plans.projects.project_repairs._support,
+                        verify_measurement,work_score))
+        if name in plans.REPEATS:
+            sources.extend((verify_case,match_reference))
+        if name in ("H","H8"):
+            sources.append(plans.revisions)
     if name!="O":
         sources.append(plans.tasks)
     if name=="A":
@@ -145,6 +190,16 @@ def contract(name):
     if name=="O":
         sources.append(plans.overflow)
     return plans.fingerprint([[inspect.getsource(fn) for fn in sources],plans.plan(name),profile()])
+
+
+def work_score(case,row):
+    if row["metrics"]["done_reason"]=="length" or row["metrics"]["eval_count"]==case.cap:
+        return dict(outcome="length")
+    if row["tool_calls"]:
+        return dict(outcome="tool_call")
+    if case.turn:
+        return plans.revisions.score(case,row["submission"])
+    return plans.projects.score(case.task,row["submission"])
 
 
 def summarize(name,rows):
@@ -228,6 +283,30 @@ def compare_profile(prior,rows,*,reduced_batch=False):
         compare(pairs,"reference",group)
 
 
+def compare_repeat(name,reference,rows):
+    pairs = list(zip(reference[:len(rows)],rows,strict=True))
+    for ref,row in pairs:
+        match_reference(ref,row)
+    if not pairs:
+        return
+    print(f"Q4 {plans.REPEATS[name]} to Q8 {name}")
+    if name=="G8":
+        compare_profile(reference,rows)
+        return
+    # Compare complete sessions only. Conversation content can diverge after turn one.
+    turns = plans.revisions.TURNS
+    sessions = [pairs[i:i+turns] for i in range(0,len(pairs)-turns+1,turns)]
+    perfect = lambda session,arm: all(pair[arm]["answer"] for pair in session)
+    gains = sum(perfect(s,1) and not perfect(s,0) for s in sessions)
+    losses = sum(perfect(s,0) and not perfect(s,1) for s in sessions)
+    continuous = [s for s in sessions if all(a["warm"] and b["warm"] for a,b in s[1:])]
+    deltas = [sum(b["request_seconds"]-a["request_seconds"] for a,b in s)
+              for s in continuous if perfect(s,0) and perfect(s,1)]
+    delta = f"{median(deltas):+.1f}s" if deltas else "n/a"
+    print(f"{len(sessions)} complete session pairs | {gains} gains, {losses} losses | "
+          f"{len(continuous)} uninterrupted pairs | median total change on {len(deltas)} common perfect pairs {delta}")
+
+
 def report_sessions(rows):
     sessions = defaultdict(list)
     for r in rows:
@@ -244,7 +323,8 @@ def report(name,rows,data,verbose=False):
     print(f'\n{name} | {data["status"].upper()} | {len(rows)} verified | {sum(r["answer"] for r in rows)} correct'
           f' | Release {data["release"]} | {data["elapsed"]/60:.1f} min')
     print("Group                       Correct   Median   Prompt/s    Gen/s    Min GiB")
-    if name=="E":
+    name = plans.REPEATS.get(name,name)
+    if name in ("E","H"):
         print("Warm prompt rates include cached tokens. Inspect cache counts before interpreting speed.")
     for key,g in summarize(name,rows).items():
         print(f'{key:<27} {g["correct"]:>2}/{g["n"]:<3}   {g["seconds"]:>6.1f}s   {g["prompt_tps"]:>7.1f}   '
@@ -269,6 +349,23 @@ def report(name,rows,data,verbose=False):
         for a,b in (("high_draft4","xhigh_draft4"),("high_draft8","xhigh_draft8"),
                     ("high_draft4","high_draft8"),("xhigh_draft4","xhigh_draft8")):
             compare(rows,a,b)
+    if name=="G":
+        for k in plans.projects.SIZES:
+            compare(rows,f"{k//1024}k_high",f"{k//1024}k_xhigh")
+    if name=="H":
+        ambiguous = [r for r in rows if r["case"]["task"]=="java" and r["case"]["turn"]==12]
+        if ambiguous:
+            passed = sum(r["answer"] for r in ambiguous)
+            print(f"Ambiguous Java turn 12 (included in score) {passed}/{len(ambiguous)} | "
+                  f"other turns {sum(r['answer'] for r in rows)-passed}/{len(rows)-len(ambiguous)}")
+        sessions = defaultdict(list)
+        for row in rows:
+            c = row["case"]
+            sessions[c["task"],c["group"]].append(row)
+        for (lang,group),turns in sessions.items():
+            misses = [r["case"]["turn"] for r in turns if not r["answer"]]
+            restarts = [r["case"]["turn"] for r in turns[1:] if not r["warm"]]
+            print(f"{lang} {group} | {len(turns)}/{plans.revisions.TURNS} turns | missed {misses} | cold restarts {restarts}")
     if name=="E":
         report_sessions(rows)
     if name=="O":
