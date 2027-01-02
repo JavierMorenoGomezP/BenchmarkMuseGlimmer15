@@ -1,10 +1,26 @@
-# Session handoff · 2027-01-01
+# Session handoff · 2027-01-02
 
-**Next action** — Run [G8 and H8](campaigns.md#terminal-commands) after a clean preflight. These Q8 repeats are ready for owner execution. No Q8 repeat results are available yet. The current 64K recommendation is high, draft 4, batch 512, temperature 0, seed 7900 and 16,384 shared reasoning and output tokens with Flash Attention enabled. Q8 leads the matched cache comparison. Q4 is the profile tested in G and H. Whether Q8 improves longer editing sessions remains open.
+**Next action** — Run [Campaign I](campaigns.md#terminal-commands) after a clean preflight. It is ready for owner execution. No hardware results for I exist yet.
 
-## 08l–08m · Q8 comparison ready
+## 08n–08nc · Multi-file engineering comparison ready
 
-The new runs use separate evidence directories and require the sealed Q4 measurements below. Keep the original Java wording to isolate the cache change. The review counts the ambiguous turns separately while retaining all official scores. Compare G8 on identical inputs and H8 by whole session, since replies affect subsequent turns. Estimated duration is 197 minutes with a combined 295-minute limit. One owner-started helper switches from Q4 to Q8 with Flash Attention enabled and restores the original profile after the queue. Verify restoration in both terminals before another run.
+Four independently resumable parts compare the same 40 tickets at high and xhigh with Q4 and Q8 KV. Each ticket requires a minimal patch, a dependency-aware rebuild plan and predictions. Hidden checks cover all 2,744 input combinations. The higher tiers span several languages. These are restricted six-module repairs, separate from independent holdout problems. Q8 adds 12 short medium controls and 12 dynamic xhigh controls. The 184 requests are estimated at 579 minutes with a four-hour budget per part. The owner-started helper stays connected for both Q4 parts before switching once to Q8. Review matched losses, time on common passes and output exhaustion before changing the provisional high/Q8 configuration.
+
+Offline checks passed all 322 tests, including the interrupted queue, explicit resume, profile restoration and optional power-off simulations. A separate 184-request simulation using trusted reference repairs verified the combined review. The stored prerequisite chain passed with a simulated host. Final sizing estimates were within four tokens of target on all forty prompts. Actual sizes, live admission and quality remain unmeasured.
+
+Host preflight `5f8d915b14a54445b935bd323cc4ece9` passed on 2027-01-02 with no blockers or resident model. The isolated integrated-display initialization timeout occurred 0.213 s after driver initialization and matched the previous boot's signature. Recorded the review for this boot and restored the missing legacy lock as the client owner with read access for the benchmark login. Both checks can recur after a reboot. Follow the [shared lock and display review procedure](protocol.md#sharing-client-locks) if needed. The Q4 and Q8 live settings still require verification at each part.
+
+## 08l–08m · Completed Q8 comparison
+
+G8 and H8 verified all 288 measurements and release in 195.1 minutes combined. The Ollama startup journal shows Q8 before G8 and Q4 again after H8. No swap-in or swap-out was observed on the host or service. Minimum free VRAM was 4.83 and 4.75 GiB, respectively, versus 5.05 and 4.97 GiB on Q4. Peak junction was 87 and 84 °C. All cold loads reported Q8 KV and Flash Attention. The model weights remained Q4_K_S.
+
+**G8** · `caef5a37fcb94b0ea9efacae7c1532df` · 95/96 correct in 114.4 minutes compared with G's 96/96 in 116.5. At 16K input, high reversed the priority exemption on the Python inventory task. The supplied predictions were correct but the expression failed hidden checks. Xhigh solved it. The other 95 matched cases passed. Xhigh added a median 4.0, 5.3 and 4.5 seconds on common passes at 16K, 28K and 40K.
+
+**H8** · `9006efbe73d74dbbb372de90691ae1a8` · 187/192 correct in 80.7 minutes compared with H's 188/192 in 81.1. Both profiles had 12/16 perfect sessions. All 16 Q8 sessions remained uninterrupted and all 176 warm turns reported positive cache counts. Median summed request time fell by 10.6 seconds across the 11 sessions perfect under both profiles. Subsequent prompts include each profile's own replies.
+
+The ambiguous Java turn 12 passed once with Q8 versus zero times with Q4, out of four each. Other turns scored 186/188 versus 188/188. In the 8K SQL xhigh session the turn 10 adjustment bypassed the ceiling of 6, returning 13 for a case that required 6. The mistake persisted through the turn 11 precedence change. Turn 12 removed the ceiling. All misses ended normally within budget.
+
+Across these Q8 fixtures high and xhigh each scored 141/144. Summed request times were 4,169 and 4,837 seconds. Q8 scored 282/288 versus 284/288 on Q4. Keep high, draft 4, batch 512, temperature 0, seed 7900, 16,384 shared reasoning and output tokens and Flash Attention on. Q8 remains provisional given B's 54/56 versus Q4's 47/56. The repeated cases and linked turns cannot establish a universal cache winner. Review with `PYTHONPATH=src python3 -m glimmerbench campaign review G H G8 H8 --brief`.
 
 ## 08j–08k · Completed G and H
 

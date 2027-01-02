@@ -162,13 +162,26 @@ class Profiles:
 
 def serve(conn):
     session = Profiles()
+    engineering_deadline = None
     try:
         while True:
             # G8 and H8 share one Q8 profile for up to 295 minutes.
-            conn.settimeout((5 if session.next==b"C" else 4)*3600+600)
+            timeout = (5 if session.next==b"C" else 4)*3600+600
+            if engineering_deadline is not None:
+                timeout = engineering_deadline-time.monotonic()
+                if timeout<=0:
+                    raise TimeoutError("Engineering profile session expired")
+            conn.settimeout(timeout)
             code = conn.recv(16)
             if code in (b"",b"restore"):
                 break
+            if code==b"I" and session.next is None and engineering_deadline is None:
+                # The first two parts retain Q4. Permit just one later Q8 switch.
+                engineering_deadline = time.monotonic()+16*3600+600
+                conn.sendall(b"ready")
+                continue
+            if engineering_deadline is not None and (code!=b"B" or session.next is not None):
+                raise RuntimeError("Only one Q8 switch allowed for engineering")
             session.switch(code)
             conn.sendall(b"ok")
     finally:

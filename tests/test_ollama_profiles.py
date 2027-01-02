@@ -50,6 +50,24 @@ class TemporaryProfiles(unittest.TestCase):
         self.assertEqual(self.active,self.initial)
         conn.sendall.assert_called_with(b"restored")
 
+    def test_engineering_q4_then_one_q8_switch_and_restore(self):
+        conn = Mock()
+        conn.recv.side_effect = [b"I",b"B",b"restore"]
+        helper.serve(conn)
+        self.assertGreater(conn.settimeout.call_args.args[0],16*3600)
+        self.assertEqual([c.args[0] for c in conn.sendall.call_args_list],[b"ready",b"ok",b"restored"])
+        self.assertEqual(self.actions.count("try-restart"),2)
+        self.assertEqual(self.active,self.initial)
+
+    def test_engineering_disallows_other_profiles_and_repeated_extension(self):
+        for commands in ([b"I",b"C"],[b"I",b"I"],[b"I",b"B",b"C"],[b"I",b"B",b"B"]):
+            conn = Mock()
+            conn.recv.side_effect = commands
+            with self.assertRaises(RuntimeError):
+                helper.serve(conn)
+            self.assertFalse(self.drop.exists())
+            self.assertEqual(self.active,self.initial)
+
     def test_one_q8_switch_covers_the_entire_workbench(self):
         conn = Mock()
         conn.recv.side_effect = [b"B",b"restore"]

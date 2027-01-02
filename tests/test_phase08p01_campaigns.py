@@ -635,6 +635,46 @@ class Campaign(LookupFixture):
         self.assertFalse(self.sent)
         self.shutdown.assert_not_called()
 
+    def test_engineering_full_queue_pause_resume_and_review(self):
+        client = self.mock_profiles()
+        self.enterContext(patch.object(runner,"check_engineering"))
+        self.enterContext(patch.object(runner,"check_running_cache"))
+        self.interrupt_at = 89
+        args = ["campaign","run","I","--temporary-profiles"]
+        self.assertEqual(main(args),130)
+        self.assertEqual(self.events,["B","restore"])
+        self.assertEqual(self.summary()["release"],"verified")
+        self.inventory.return_value["service"]["unit_settings"]["KV_CACHE_TYPE"]="q4_0"
+        self.assertEqual(main(args+["--resume","--sleep"]),2)  # Simulated answers are empty.
+        self.assertEqual(client.engineering_session.call_count,2)
+        self.assertEqual(self.events,["B","restore","B","restore","poweroff"])
+        self.assertEqual(len(self.sent),185)
+        self.assertEqual(self.bodies[88],self.bodies[89])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["campaign","review","I","--brief"]),0)
+        self.assertIn("Q4 I4A to Q8 I8A",out.getvalue())
+        self.assertIn("Q4 high to Q8 high | 40 pairs",out.getvalue())
+        self.assertIn("Q8 xhigh to Q8 dynamic | 12 pairs",out.getvalue())
+        self.assertIn("xhigh to dynamic | 6 pairs",out.getvalue())
+        self.assertIn("medium to high | 6 pairs",out.getvalue())
+
+    def test_engineering_helper_refusal_is_prestart(self):
+        client = self.mock_profiles()
+        client.engineering_session.side_effect = RuntimeError("session refused")
+        with patch.object(runner,"check_engineering"),patch.object(runner,"check_running_cache"):
+            self.assertEqual(main(["campaign","run","I","--temporary-profiles","--sleep"]),2)
+        self.assertEqual(self.events,["restore"])
+        self.assertFalse(self.sent)
+        self.shutdown.assert_not_called()
+
+    def test_engineering_refuses_before_helper_or_poweroff(self):
+        with patch.object(runner,"ProfileClient") as client, patch.object(runner,"check_running_cache"):
+            self.assertEqual(main(["campaign","run","I","--temporary-profiles","--sleep"]),2)
+            client.assert_not_called()
+        self.shutdown.assert_not_called()
+        self.assertFalse(self.sent)
+
     def test_combined_profiles(self):
         self.mock_profiles()
         args = ["B","C","D","--temporary-profiles"]

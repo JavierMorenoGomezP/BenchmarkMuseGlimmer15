@@ -169,11 +169,34 @@ def match_reference(ref,row):
         raise ValueError(f"Unmatched Q4 reference at {row['label']}")
 
 
+def verify_row(name,case,row,prior):
+    if name not in plans.engineering.IDS:
+        return verify_case(name,case,row,prior)
+    verify(name,case,row,prior)
+    for previous in prior:
+        if previous["case"]["task"]==case.task and (
+                previous["prompt_sha256"]!=row["prompt_sha256"] or
+                previous["metrics"]["prompt_eval_count"]!=row["metrics"]["prompt_eval_count"]):
+            raise ValueError("Unmatched input within engineering ticket")
+
+
+def engineering_score(case,row):
+    if row["metrics"]["done_reason"]=="length" or row["metrics"]["eval_count"]==case.cap:
+        return dict(outcome="length")
+    if row["tool_calls"]:
+        return dict(outcome="tool_call")
+    return plans.engineering.score(case.task,row["submission"])
+
+
 def contract(name):
     # Freeze all choices which can change a score, resumed prompt or conditional branch.
     # The rendered schedule binds this campaign only. Editing a later schedule
     # must not silently invalidate a completed earlier experiment.
     sources = [plans.Case,plans.quality,plans.messages,verify,parse,service,plans.tasks._unique]
+    if name in plans.engineering.IDS:
+        sources.extend((plans.engineering,plans.engineering.fixtures,plans.EngineeringCase,
+                        plans.render_messages,plans.projects,plans.projects.project_repairs._support,
+                        plans.available,verify_row,engineering_score))
     if name in plans.WORK:
         sources.extend((plans.WorkCase,plans.case_messages,plans.projects,plans.projects.project_repairs._support,
                         verify_measurement,work_score))
@@ -307,6 +330,51 @@ def compare_repeat(name,reference,rows):
           f"{len(continuous)} uninterrupted pairs | median total change on {len(deltas)} common perfect pairs {delta}")
 
 
+def compare_engineering(name,reference,rows):
+    for row in rows:
+        plans.engineering.verify_pair(row,reference)
+    print(f"Q4 {plans.engineering.REFERENCES[name]} to Q8 {name} | fixed 16K allowance")
+    compare_profile(reference,[r for r in rows if r["case"]["group"] in ("high","xhigh")])
+
+
+def report_engineering(rows):
+    for a,b in (("high","xhigh"),("medium","high"),("xhigh","dynamic")):
+        compare(rows,a,b)
+    for level in plans.engineering.LEVELS:
+        subset = [r for r in rows if r["case"]["task"].endswith("_"+level)]
+        if subset:
+            print(level,"|"," | ".join(f"{key} {g['correct']}/{g['n']}" for key,g in summarize(None,subset).items()))
+    outcomes = Counter(r["quality"]["outcome"] for r in rows if not r["answer"])
+    if outcomes:
+        print("Misses | "+" | ".join(f"{key} {n}" for key,n in sorted(outcomes.items())))
+    for r in rows:
+        c = r["case"]
+        if c["group"]=="high" and not r["answer"] and any(
+                other["case"]["task"]==c["task"] and other["case"]["group"]=="xhigh"
+                and other["answer"] for other in rows):
+            print("Solved only at xhigh vs high |",c["task"])
+
+
+def engineering_summary(parts):
+    """Pool only identical arms. Keep shorter and larger-budget subsets separate."""
+    print("\nCampaign I | verified measurements by setting")
+    print("KV / setting             Correct   Median   Gen/s   Min GiB   Length stops")
+    arms = defaultdict(list)
+    for name,rows in parts.items():
+        for r in rows:
+            c = r["case"]
+            key = ("Q8" if name in plans.engineering.REFERENCES else "Q4")+" "+c["group"]
+            arms[key].append(dict(r,case=dict(c,group=key)))
+    all_rows = [r for arm in arms.values() for r in arm]
+    for key,g in summarize(None,all_rows).items():
+        label = "Q8 xhigh dynamic" if key=="Q8 dynamic" else key
+        print(f'{label:<25} {g["correct"]:>2}/{g["n"]:<3}   {g["seconds"]:>6.1f}s  '
+              f'{g["gen_tps"]:>6.1f}    {g["min_gib"]:.2f}      {g["outcomes"].get("length",0)}')
+    for a,b in (("Q4 high","Q8 high"),("Q4 xhigh","Q8 xhigh"),("Q4 high","Q4 xhigh"),
+                ("Q8 high","Q8 xhigh"),("Q8 medium","Q8 high"),("Q8 xhigh","Q8 dynamic")):
+        compare(all_rows,a,b)
+
+
 def report_sessions(rows):
     sessions = defaultdict(list)
     for r in rows:
@@ -329,6 +397,8 @@ def report(name,rows,data,verbose=False):
     for key,g in summarize(name,rows).items():
         print(f'{key:<27} {g["correct"]:>2}/{g["n"]:<3}   {g["seconds"]:>6.1f}s   {g["prompt_tps"]:>7.1f}   '
               f'{g["gen_tps"]:>6.1f}    {g["min_gib"]:.2f}')
+    if name in plans.engineering.IDS:
+        report_engineering(rows)
     if name=="A":
         compare(rows,"primary","paired")
         compare(rows,"holdout","selected")

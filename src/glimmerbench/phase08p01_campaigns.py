@@ -9,6 +9,7 @@ from . import campaign_tasks as tasks, phase01p01_first_load as first
 from . import phase03p03_windows as windows, phase03p02_occupancy as occupancy
 from . import phase04p03_code_windows as previous
 from . import phase08p06_projects as projects, phase08p07_revisions as revisions
+from . import phase09p01_engineering as engineering
 
 PREVIOUS = "373ed9ef699443449bacf91abecb314b"
 DIGEST = "c2157b805e277e3945158356ad23b451ab8e17aa4055e6f049bb9744b70f3378"
@@ -45,6 +46,10 @@ PARENT = dict(A=None,F="A",B="A",C="B",D="C",O="A",E="A",D128="C",G="E",H="E",**
 PROFILES = dict(A=("q4_0",True), B=("q8_0",True), C=("f16",True), D=("f16",False), D128=("f16",False),
                 O=("q4_0",True), E=("q4_0",True), F=("q4_0",True), G=("q4_0",True), H=("q4_0",True))
 PROFILES.update({name:PROFILES["B"] for name in REPEATS})
+IDS.update(engineering.IDS)
+for part in engineering.IDS:
+    PARENT[part] = engineering.REFERENCES.get(part,"G8 + H8")
+    PROFILES[part] = PROFILES["B" if part in engineering.REFERENCES else "A"]
 MAX_RESCUES = 36
 K = 1024
 BASE = 64*K
@@ -144,6 +149,26 @@ def case_messages(case,rows):
             return revisions.messages(case,rows)
         return [dict(role="user",content=projects.prompt(case.task,case.target))]
     return messages(case,rows)
+
+
+class EngineeringCase(Case):
+    def label(self,index):
+        arm = "xhigh_dynamic" if self.group=="dynamic" else self.effort
+        return f"{index+1:03d}_{self.target//1024}k_{self.task}_{arm}"
+
+    def request(self,rows):
+        body = first.plan()["request"]
+        body.update(think=self.effort,truncate=False,shift=False,keep_alive="5s",
+                    messages=render_messages(self,rows))
+        body["options"].update(num_ctx=self.ctx,num_predict=self.cap,num_batch=self.batch,
+                               draft_num_predict=self.draft,seed=self.seed,temperature=self.temperature)
+        return body
+
+
+def render_messages(case,rows):
+    if isinstance(case,EngineeringCase):
+        return [dict(role="user",content=engineering.prompt(case.task))]
+    return case_messages(case,rows)
 
 
 def fingerprint(obj):
@@ -266,6 +291,8 @@ def sessions():
 
 
 def schedule(name,rows=()):
+    if name in engineering.IDS:
+        return list(engineering.schedule(name,EngineeringCase,available))
     if name in WORK:
         name = REPEATS.get(name,name)
         return list((projects if name=="G" else revisions).schedule(WorkCase))
@@ -439,6 +466,8 @@ def session_quality(case,row):
 
 
 def case_seconds(name,index,case):
+    if name in engineering.IDS:
+        return engineering.estimate(case)
     if name in REPEATS:
         # Keep the relative case weights, scaled to the measured Q4 wall times.
         scale = 6988/9264 if name=="G8" else 4869/7176
@@ -479,7 +508,8 @@ def plan(name,sleep=False):
         base["stop_on"].append("overflow probe outside its specified bounds")
     base["stop_on"].append("invalid measurement, lost session identity or mismatched runtime settings")
     base.update(id=IDS[name],campaign=name,configuration="campaign-v1",fixture="campaign-tasks-v1",scorer="scalar-v1",
-                question=dict(G8="Does Q8 retain G accuracy and change latency on identical project inputs?",
+                question="Which cache and effort repair interacting modules without regressions?" if name in engineering.IDS
+                else dict(G8="Does Q8 retain G accuracy and change latency on identical project inputs?",
                               H8="Does Q8 change twelve-turn revision accuracy or session latency against H?",
                               G="How do high and xhigh compare on fresh repairs and decisions at 16K, 28K and 40K input?",
                               H="Can high and xhigh maintain policy changes and rollbacks across twelve turns?",
@@ -514,6 +544,17 @@ def plan(name,sleep=False):
         base.update(configuration="campaign-v2",fixture="campaign-tasks-v2",contexts=[BASE],
                     reviewed_baseline=COMPLETED_A,baseline_seal=SEAL_A,
                     selection="Fixed follow-up schedule based on reviewed campaign A. No automatic rescues.")
+        if name in engineering.IDS:
+            base.update(configuration="engineering-v1",fixture="pipelines-v1",scorer="patch-waves-v1",
+                        reviewed_seals=engineering.SEALS,combined_limit_seconds=engineering.LIMIT,
+                        selection="40 fixed tasks across two parts per KV. Q8 adds medium and dynamic xhigh controls.",
+                        comparison="Same ticket, hash and measured input. Pair effort, KV and allowance separately.",
+                        policy="Require correct minimal patch, rebuild waves and predictions. No retries. "
+                               "Require >3 GiB free, no paging, verified load and release per call.",
+                        max_evaluated_input=BASE-DEFAULT-RESERVE,
+                        cases=[dict(row,tier=row["task"].split("_")[1],
+                                    languages=sorted({m.lang for m in engineering.ticket(row["task"])[2]}))
+                               for row in base["cases"]])
         if name in WORK:
             original = REPEATS.get(name,name)
             base.update(configuration="workbench-v1",fixture="tickets-v1" if original=="G" else "revisions-v1",

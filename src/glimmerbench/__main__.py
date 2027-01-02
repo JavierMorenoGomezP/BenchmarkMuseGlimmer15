@@ -37,12 +37,12 @@ def main(args=None):
     operations = campaign.add_subparsers(dest="operation", required=True)
     for operation in ("preview", "preflight", "run", "review"):
         parser = operations.add_parser(operation, allow_abbrev=False)
-        parser.add_argument("names", nargs="+", choices=list(campaigns.IDS))
+        parser.add_argument("names", nargs="+", choices=[*campaigns.IDS,"I"], help="I selects all four engineering parts")
         if operation in ("preview","review"):
             parser.add_argument("--brief", action="store_true", help="omit per-request records")
         if operation!="review":
             parser.add_argument("--temporary-profiles",action="store_true",
-                                help="G8/H8, B/C/D or standalone D128, use the owner-started profile helper during live runs")
+                                help="I, G8/H8, B/C/D or standalone D128, use the owner-started profile helper during live runs")
             parser.add_argument("--resume", action="store_true", help="continue from verified campaign evidence after review")
         if operation in ("preview","run"):
             parser.add_argument("--sleep", action="store_true", help="one power-off countdown after the entire queue")

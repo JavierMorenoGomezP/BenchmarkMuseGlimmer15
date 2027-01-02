@@ -1,6 +1,6 @@
 # Running the 64K campaigns
 
-[A, F, E, O, B, C, G and H](state.md) are complete. D stopped before residency on its first load. D128 stopped during prompt processing. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
+[A, F, E, O, B, C, G, H, G8 and H8](state.md) are complete. D stopped before residency on its first load. D128 stopped during prompt processing. Every part requires shared client locks, a fresh idle baseline, the independent watchdog and one request at a time.
 
 | Campaign | Batch | Verified | Correct | Time | KV / Flash Attention |
 |---|---:|---:|---:|---:|---|
@@ -13,9 +13,60 @@ D128 has a four-hour limit and 56 cold requests. The initial ETA allows 50% extr
 
 ## Terminal commands
 
-### G8 and H8 · Q8 repeats
+### Campaign I · Engineering at 64K
 
-These are new runs. Keep other Ollama clients closed and use the integrated display in your Ubuntu desktop session. The GNOME inhibitor can delay idle locking. In terminal 1, check the original q4_0 service and the sealed reference runs.
+Use the active Ubuntu desktop, keep the display on the integrated GPU and close all other inference clients. The GNOME inhibitor can delay idle locking. `I` selects I4A, I4B, I8A and I8B in order. **184 cold requests, about 9 h 39 min initially**, maximum four hours per part and 16 hours per invocation. Timing is estimated from earlier cold calls with extra time for difficulty, effort, prefill and release. A part can stop early to reserve time for the next full request and cleanup.
+
+**Terminal 1** — Preview offline, then check admission and evidence. Continue only with an empty blockers list. See [shared locks and boot review](protocol.md#sharing-client-locks) after reboot.
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+export PYTHONPATH="$PWD/src"
+python3 -m glimmerbench campaign preview I --temporary-profiles --brief
+python3 -m glimmerbench campaign preflight I --temporary-profiles
+```
+
+**Terminal 2** — Inspect the [one-use helper](../tools/ollama_profiles.py) in a trusted checkout. It runs with administrator privileges and can restart the idle local Ollama service. Start it as the same desktop account, authorize it and leave this terminal open.
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+pkexec /usr/bin/python3 -I -S "$PWD/tools/ollama_profiles.py"
+```
+
+**Terminal 1** — Within 15 minutes of the ready message start the queue. The helper stays connected during the Q4 controls. It permits one switch to Q8 with Flash Attention enabled using the existing B profile, then restores the original Q4 settings on exit. Verify restoration in both terminals.
+
+```bash
+gnome-session-inhibit --inhibit=idle --app-id=glimmerbench --reason="Glimmer display check" python3 -m glimmerbench campaign run I --temporary-profiles
+```
+
+For optional normal power-off append `--sleep` to that run command. One 120-second countdown follows cleanup on success, failure or pause. Ctrl+C during the countdown cancels shutdown. Without the flag the PC stays on.
+
+**Review** — A completed run can exit 2 because an answer missed a check. Review hardware status and release separately. Omit `--brief` to list individual outcomes.
+
+```bash
+cd ~/Projects/BenchmarkMuseGlimmer15
+PYTHONPATH=src python3 -m glimmerbench campaign review I --brief
+```
+
+**Resume** — Press Ctrl+C once in the runner to pause. After a clean pause or budget stop, review results and confirm verified release and profile restoration. Repeat the two terminal procedure with a fresh helper and `--resume` added to preview, preflight and run. All verified answers, including incorrect ones, are carried. Only the unfinished case is repeated. Do not retry hardware stops. To run individual parts select their names in queue order instead of `I`. Omit `--temporary-profiles` and the helper for a Q4-only selection. Q8 requires the corresponding completed Q4 control or its inclusion earlier in the same queue.
+
+### Campaign I protocol
+
+`engineering-v1` uses forty `pipelines-v1` tickets, ten service families at four levels with two to five seeded defects. Each packet has six public expression modules, a dependency manifest, authoritative contracts, failing traces and independent support files. Families exercise priority exceptions, concurrent lease transitions, capped billing, offline routing, package resolution, interval costs, tombstone migration, transactional rollback, retries and replica convergence. Python, Java, SQL and TypeScript use restricted expression syntax, with mixed languages in the top two levels. Scheduling and transactions are deterministic snapshots. The benchmark does not compile arbitrary projects or execute submitted code.
+
+`patch-waves-v1` parses the submitted JSON and type-checks expressions using only declared imports. Require the exact set of faulty modules, all six public values correct over 2,744 input combinations against independent oracles, the earliest parallel rebuild schedule including downstream dependents and three exact output predictions. Keep the 2,048-character visible submission limit separate from model token exhaustion. Score quality independently of hardware and cleanup. This development set is separate from the final holdout.
+
+Use the [standard controls](#experiment-contract), 8K, 16K, 32K and 40K rendered input targets, high and xhigh in alternating order and reversed on Q8. Offline vocabulary sizing used the measured 152-token overhead from G8/H8. Require actual input within 1% and equal prompt hashes and measured counts across matched calls. Q8 adds 12 medium calls on short packets and 12 xhigh calls on challenging tickets with a dynamic allowance of 65,536 minus floor(1.01 × input target) minus 512. Compare medium with high, and dynamic with fixed xhigh on those same tickets. Keep the fixed 16,384-token budget for all other requests. Require reviewed G8/H8 evidence, verified startup and runtime KV, active Flash Attention, 5 s expiry, verified release, no paging and more than 3 GiB free VRAM. Quality misses advance, hardware failures stop. No automatic retries.
+
+Prefer high unless xhigh repeatedly fixes the same class of failures without comparable losses. Inspect gains and losses at fixed effort before selecting a KV profile. Separate invalid submissions, wrong expressions, redundant changes, rebuild errors, prediction errors and token exhaustion. Timing comparisons use matched common passes. The profile order is fixed and one observation per setting cannot establish repeatability.
+
+### G8 and H8 · Completed Q8 repeats
+
+Review the completed measurements with `PYTHONPATH=src python3 -m glimmerbench campaign review G H G8 H8 --brief`. The launch commands below document the completed runs.
+
+### Archived Q8 commands
+
+Keep other Ollama clients closed and use the integrated display in your Ubuntu desktop session. The GNOME inhibitor can delay idle locking. In terminal 1, check the original q4_0 service and the sealed reference runs.
 
 ```bash
 cd ~/Projects/BenchmarkMuseGlimmer15

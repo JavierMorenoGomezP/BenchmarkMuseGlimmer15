@@ -11,6 +11,7 @@ import struct
 import time
 
 from . import campaign_evidence as evidence, phase08p01_campaigns as plans
+from . import phase09p01_engineering as engineering
 from . import cold_cases, first_run as live, phase00p02_live_guards as guard
 from . import phase00p01_inventory as inventory, queue, progress, policy, desktop
 
@@ -41,6 +42,8 @@ def read(path):
 
 
 def score(name,case,row):
+    if name in engineering.IDS:
+        return evidence.engineering_score(case,row)
     if name in plans.WORK:
         return evidence.work_score(case,row)
     return plans.session_quality(case,row) if name=="E" else plans.quality(case,row)
@@ -134,12 +137,12 @@ def history(name):
                     or dispatch["label"]!=label or dispatch["monotonic"]!=row["dispatch_monotonic"]
                     or dispatch["max_requests"]!=1 or dispatch["requested_context"]!=case.ctx
                     or dispatch["prompt_sha256"]!=row["prompt_sha256"]
-                    or row["prompt_sha256"]!=plans.fingerprint(plans.case_messages(case,rows))
+                    or row["prompt_sha256"]!=plans.fingerprint(plans.render_messages(case,rows))
                     or row["quality"]!=score(name,case,row) or row["answer"]!=(row["quality"]["outcome"]=="pass")
                     or any(row[k]!=v for k,v in response.items())
                     or data["hashes"][label]!=plans.fingerprint(row)):
                 raise ValueError(f"Inconsistent campaign evidence at {label}")
-            evidence.verify_case(name,case,row,rows)
+            evidence.verify_row(name,case,row,rows)
             rows.append(row)
         if (not desktop.finite(data["elapsed"]) or data["elapsed"]<elapsed
                 or data["deadline_seconds"]!=deadline or data["groups"]!=evidence.summarize(name,rows)
@@ -158,6 +161,12 @@ def history(name):
 def validate_selection(names,temporary=False):
     if len(set(names))!=len(names) or not names:
         raise ValueError("Select each campaign once")
+    if any(n in engineering.IDS for n in names):
+        if list(names)!=[n for n in engineering.IDS if n in names]:
+            raise ValueError("Use I or select engineering parts alone in I4A I4B I8A I8B order")
+        if any(n in engineering.REFERENCES for n in names)!=temporary:
+            raise ValueError("Use --temporary-profiles exactly when selecting Q8 engineering parts")
+        return
     if any(n in plans.REPEATS for n in names):
         if not temporary or any(n not in plans.REPEATS for n in names):
             raise ValueError("Select G8 and/or H8 with --temporary-profiles in a separate queue")
@@ -177,6 +186,27 @@ def validate_selection(names,temporary=False):
         raise ValueError("Different service profiles require --temporary-profiles and the separate helper")
     if "A" in names and names[0]!="A":
         raise ValueError("A must precede its follow-ups")
+
+
+def engineering_control(name):
+    control = engineering.REFERENCES[name]
+    rows,data,_,_ = history(control)
+    if not data or data["status"]!="completed":
+        raise RuntimeError(f"Complete {control} before {name}")
+    return rows
+
+
+def check_engineering(pending):
+    for original,expected in engineering.SEALS.items():
+        rows,data,seal,_ = history(original)
+        if not data or data["status"]!="completed" or seal!=expected:
+            raise RuntimeError(f"Restore the reviewed {original} results before campaign I")
+        reference = check_parent(original)
+        for ref,row in zip(reference,rows,strict=True):
+            evidence.match_reference(ref,row)
+    for name in pending:
+        if name in engineering.REFERENCES and engineering.REFERENCES[name] not in pending:
+            engineering_control(name)
 
 
 def check_parent(name):
@@ -282,6 +312,11 @@ class ProfileClient:
             self.conn.close()
             raise
 
+    def engineering_session(self):
+        self.conn.sendall(b"I")
+        if self.conn.recv(32)!=b"ready":
+            raise RuntimeError("The helper did not confirm the bounded engineering session")
+
     def switch(self,name):
         self.conn.sendall(name.encode())
         if self.conn.recv(32)!=b"ok":
@@ -317,6 +352,8 @@ class Batch:
         self.previous_temperature = 0
         self.start_date = datetime.fromtimestamp(time.time()).date()
         self.work_deadline = time.monotonic()+plans.WORK_SECONDS if names[0] in plans.WORK else None
+        if names[0] in engineering.IDS:
+            self.work_deadline = time.monotonic()+engineering.LIMIT
         self.start_time = time.monotonic()
 
     def cancel(self,*args):
@@ -367,12 +404,15 @@ class Batch:
         plans.prerequisite(guard.ROOT.parent)
         pending = []
         self.estimates = {}
+        self.engineering_rows = {}
         for name in names:
             rows,data,parent,ordinal = history(name)
             if data:
                 if not self.resume:
                     raise RuntimeError(f"{name} already started. Review it before explicit --resume.")
                 if data["status"]=="completed":
+                    if name in engineering.IDS:
+                        self.engineering_rows[name] = rows
                     print(f"{name} already completed, skipping.")
                     self.all_correct &= all(r["answer"] for r in rows)
                     continue
@@ -383,8 +423,15 @@ class Batch:
         if not pending or (self.resume and not any(any((guard.ROOT.parent/plans.IDS[n]).glob("*")) for n in names)):
             raise ValueError("No matching campaign to resume")
         self.references = {}
+        if pending[0] in engineering.IDS:
+            check_engineering(pending)
+            check_running_cache()
         if self.temporary:
-            if pending[0] in plans.REPEATS:
+            if pending[0] in engineering.IDS:
+                self.first_q8 = next((n for n in pending if n in engineering.REFERENCES),None)
+                if self.first_q8 is None:
+                    raise RuntimeError("Only Q4 parts remain. Select those parts without the profile helper.")
+            elif pending[0] in plans.REPEATS:
                 self.references = {n:check_parent(n) for n in pending}
                 check_running_cache()
             else:
@@ -393,7 +440,9 @@ class Batch:
             # Defer SIGINT while a switch is in flight so its acknowledgement
             # cannot be mistaken for the subsequent restoration response.
             self.handler = signal.signal(signal.SIGINT,self.cancel)
-        else:
+            if pending[0] in engineering.IDS:
+                self.profiles.engineering_session()
+        elif pending[0] not in engineering.IDS:
             check_parents(pending)
         self.pending = pending
         self.prepare(pending[0])
@@ -408,8 +457,13 @@ class Batch:
     def prepare(self,name):
         self.name = name
         self.started = False
+        self.control = engineering_control(name) if name in engineering.REFERENCES else None
         if self.temporary:
-            if name in plans.REPEATS:
+            if name in engineering.IDS:
+                self.check()
+                if name==self.first_q8:
+                    self.profiles.switch("B")
+            elif name in plans.REPEATS:
                 # Both repeats share the same Q8 profile throughout this invocation.
                 self.check()
                 if name==self.pending[0]:
@@ -421,6 +475,9 @@ class Batch:
         if name in self.references:
             for ref,row in zip(self.references[name][:len(self.rows)],self.rows,strict=True):
                 evidence.match_reference(ref,row)
+        if self.control is not None:
+            for row in self.rows:
+                engineering.verify_pair(row,self.control)
         self.carried = len(self.rows)
         self.elapsed = self.last["elapsed"] if self.last else 0
         self.verified = []
@@ -591,7 +648,9 @@ class Batch:
                 live.reuse.require_resident(obs,s.resident_worker)
             record["paging_delta"] = s.paging_delta
             record["runtime"] = evidence.settings(record["dispatch_monotonic"],s.last_sample,s.deadline,warm)
-            evidence.verify_case(self.name,c,record,self.rows)
+            evidence.verify_row(self.name,c,record,self.rows)
+            if self.control is not None:
+                engineering.verify_pair(record,self.control)
             if self.name in self.references:
                 evidence.match_reference(self.references[self.name][len(self.rows)],record)
             if time.monotonic()>=s.deadline:
@@ -636,8 +695,14 @@ class Batch:
         s.store.write("seal",digest(s.store.path))
         self.started = False
         evidence.report(self.name,self.rows,data)
+        if self.name in engineering.IDS:
+            self.engineering_rows[self.name] = self.rows
+        if self.control is not None:
+            evidence.compare_engineering(self.name,self.control,self.rows)
         if self.name in self.references:
             evidence.compare_repeat(self.name,self.references[self.name],self.rows)
+        if self.engineering_rows and (status!="completed" or self.name==self.pending[-1]):
+            evidence.engineering_summary(self.engineering_rows)
         if status=="budget":
             print("Time stop. Review the saved results. --resume starts a new four-hour continuation.")
         if status=="paused":
@@ -700,8 +765,13 @@ def resume_preview(names, sleep):
 
 def command(args):
     names = args.names
+    if "I" in names:
+        if names!=["I"]:
+            raise ValueError("I already includes all engineering parts")
+        names = list(engineering.IDS)
     if args.operation=="review":
         complete = True
+        engineering_rows = {}
         for name in names:
             rows,data,_,_ = history(name)
             if not data:
@@ -709,11 +779,17 @@ def command(args):
                 complete = False
                 continue
             evidence.report(name,rows,data,verbose=not args.brief)
+            if name in engineering.IDS:
+                engineering_rows[name] = rows
+            if name in engineering.REFERENCES:
+                evidence.compare_engineering(name,engineering_control(name),rows)
             if name in plans.REPEATS:
                 evidence.compare_repeat(name,check_parent(name),rows)
             if name in plans.SERVICE_STUDY:
                 evidence.compare_profile(check_parent(name),rows,reduced_batch=name=="D128")
             complete &= data["status"]=="completed"
+        if engineering_rows:
+            evidence.engineering_summary(engineering_rows)
         return 0 if complete else 2
     validate_selection(names,args.temporary_profiles)
     if args.operation=="preview":
@@ -734,6 +810,8 @@ def command(args):
                       f'~{plan["estimated_minutes"][0]} min | budget {plan["queue_seconds"]/60:.1f} min')
             if args.temporary_profiles:
                 print(preview[0]["restore"])
+            if names[0] in engineering.IDS:
+                print("Engineering | 4 h per part | 16 h combined | Q4 controls before Q8")
             if names[0] in plans.WORK:
                 mode = "One Q8 switch for the queue." if args.temporary_profiles else "No profile switches."
                 print(f"Whole invocation limited to {plans.WORK_SECONDS//60} min. {mode}")
@@ -749,17 +827,19 @@ def command(args):
         report = inventory.inventory(wake_gpu=True,expected_kv=plans.PROFILES[target][0])
         try:
             evidence.service(report,target)
-            if pending[0] in plans.WORK:
+            if pending[0] in (*plans.WORK,*engineering.IDS):
                 check_running_cache()
             plans.prerequisite(guard.ROOT.parent)
+            if pending[0] in engineering.IDS:
+                check_engineering(pending)
             if args.temporary_profiles:
                 report["deferred_live_checks"] = {n:plans.PROFILES[n] for n in pending}
                 report["profile_helper"] = "One separate administrator session required for the live queue"
                 if pending[0] in plans.REPEATS:
                     check_parents(pending)
-                else:
+                elif pending[0] not in engineering.IDS:
                     check_parent(pending[0])
-            else:
+            elif pending[0] not in engineering.IDS:
                 check_parents(pending)
             if not args.resume and any(history(n)[1] for n in pending):
                 raise RuntimeError("Existing evidence found. Review before explicit --resume.")
